@@ -341,9 +341,20 @@ def _find_header(rows, max_scan=80):
                 if a in normalized:
                     idx[field] = normalized.index(a)
                     break
-        if all(f in idx for f in ('declared_style','declared_variation','group_styles','variation_columns')):
-            columns=[j for j,n in enumerate(normalized) if n in ('collectionname','maincollection','maincollectionname')]
-            if columns:idx['declared_collection']=columns[-1]
+        # Confirmation headers can be staggered below/above quotation headers.
+        confirmation = ('declared_style','declared_variation','group_styles',
+                        'variation_columns','available_metals')
+        for hr in range(max(0,r-5), min(max_scan,len(rows))):
+            labels = [_norm_header(c) for c in rows[hr]]
+            for field in confirmation:
+                for alias in _HEADER_ALIASES[field]:
+                    if alias in labels:
+                        idx[field] = labels.index(alias)
+                        break
+            if any(alias in labels for alias in _HEADER_ALIASES['declared_style']):
+                collections=[j for j,n in enumerate(labels) if n in
+                             ('collectionname','maincollection','maincollectionname')]
+                if collections:idx['declared_collection']=collections[-1]
         return r, idx
     return None, None
 
@@ -496,6 +507,25 @@ def extract(path_or_file, diagnostics=None):
                 }
             if cur is None:
                 continue
+            for target,field in [('collection','declared_collection'),('style','declared_style'),('variation','declared_variation'),('styles','group_styles'),('columns','variation_columns'),('available_metals','available_metals')]:
+                labels=_HEADER_ALIASES.get(field,('collectionname','maincollection','maincollectionname'))
+                if _norm_header(cur['instructions'].get(target,'')) in labels:cur['instructions'][target]=''
+
+            # Read each confirmation value anywhere in this product block.
+            # Never carry values across the next numbered product boundary.
+            for target,field in [('collection','declared_collection'),('style','declared_style'),
+                                 ('variation','declared_variation'),('styles','group_styles'),
+                                 ('columns','variation_columns'),('available_metals','available_metals')]:
+                value=_txt(cell(row,field))
+                labels=_HEADER_ALIASES.get(field,('collectionname','maincollection','maincollectionname'))
+                if not value or _norm_header(value) in labels:continue
+                previous=cur['instructions'].get(target,'')
+                if previous and _norm_header(previous) in labels:previous=''
+                if previous and previous.strip().casefold()!=value.strip().casefold():
+                    diagnostics.append({'severity':'error','issue':'conflicting_block_instructions',
+                                        'sheet':sheet_name,'source_row':r+1,
+                                        'details':f'Different {field} values within one product block.'})
+                else:cur['instructions'][target]=value
 
             # In P.O.-style sheets, the real stock number is on a later detail row.
             if not cur.get('base'):
@@ -975,4 +1005,5 @@ if __name__ == "__main__" and _running_under_streamlit():
 # ============================================================================
 elif __name__ == "__main__":
     _run_cli()
+
 

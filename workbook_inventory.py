@@ -93,7 +93,12 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
             missing=[name for name,val in [('COLLECTION NAME',collection),('Style Name',style),('Variation Styles',members)] if not val]
             if flag not in ('yes','no'):missing.append('Variations (Yes / No)')
             if flag=='yes' and not columns:missing.append('Variation Columns')
-            if flag=='no' and columns:issue('error','no_with_variation_columns',base,'No requires empty Variation Columns.')
+            if flag=='no':
+                # Karat variants are automatic; No refers to one design/color.
+                if _key(raw.get('columns','')) in ('','no','none','na'):columns=[]
+                if len(members)>1 or len(colors)>1 or any(c!='metal' for c in columns):
+                    issue('error','no_with_multiple_variations',base,'No requires one style and one color; use Yes for linked styles or additional options.')
+                if 'metal' not in columns:columns.insert(0,'metal')
             if missing:
                 issue('error','incomplete_workbook_instructions',base,', '.join(missing),sheet=item.get('sheet'),source_row=item.get('source_row'));continue
             if base not in members:issue('error','group_does_not_include_current_style',base,','.join(members));continue
@@ -262,3 +267,4 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
     reports=dict(summary=summary,issues=issue_df,client_actions=issue_df.groupby(['severity','issue','action']).size().reset_index(name='occurrences'),
                  differences=empty,master_trace=pd.DataFrame(traces),availability_audit=pd.DataFrame(availability_trace),new_items=empty)
     return df,reports
+

@@ -179,3 +179,35 @@ class ClientColorTests(unittest.TestCase):
         _,report=build_from_items([confirmed(members=[a,b]),confirmed(base=b)],rules=rules([row(),row(base=b)]))
         self.assertFalse(report['summary']['publish_ready'])
         self.assertIn('conflicting_group_membership',set(report['issues']['issue']))
+
+
+class FlexibleLayoutTests(unittest.TestCase):
+    def test_staggered_headers_and_detail_values(self):
+        w=Workbook();s=w.active;s.title='14K'
+        s.append(['No.','Style No','Description','D. Pcs','Gm/Cts','DC','SRP','DEFAULT METAL COLOR'])
+        s.append([1,'P.O.','YG',None,None,100,250,'YG','COLLECTION NAME','Style Name','Variations (Yes / No)','Variation Styles','Variation Columns','Available Metals'])
+        s.append([None,'SRR-90001WHT','RING',None,None,None,None,None,'Fashion Collections','Flora','No','SRR-90001WHT','NO','Yellow'])
+        s.append([2,'SRR-90002WHT','RING',None,None,130,325,'WG','Fashion Collections','Flora','No','SRR-90002WHT','NO','White'])
+        b=io.BytesIO();w.save(b);b.seek(0);items=app.extract(b)
+        self.assertEqual(len(items),2)
+        self.assertEqual(items[0]['instructions']['available_metals'],'Yellow')
+        self.assertEqual(items[0]['instructions']['collection'],'Fashion Collections')
+        self.assertEqual(items[1]['instructions']['available_metals'],'White')
+
+    def test_no_still_creates_two_karats_for_two_tone(self):
+        source=[confirmed(purity=p,color='WY',columns='NO') for p in ['14K','18K']]
+        for i in source:
+            i['available_metals_present']=True
+            i['instructions'].update(variation='No',available_metals='White Yellow')
+        result,report=build_from_items(source,rules=rules([row(color='WY')]))
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertEqual(set(result['Metal']),{'14K White Yellow Gold','18K White Yellow Gold'})
+        self.assertTrue(result['Available Metals'].str.contains('18K White Yellow Gold').all())
+
+    def test_conflicting_values_in_block_are_reported(self):
+        w=Workbook();s=w.active;s.title='14K'
+        s.append(['No.','Style No','Description','D. Pcs','Gm/Cts','DC','SRP','DEFAULT METAL COLOR','COLLECTION NAME','Style Name','Variations (Yes / No)','Variation Styles','Variation Columns','Available Metals'])
+        s.append([1,'SRR-90001WHT','RING',None,None,100,250,'WG','Fashion Collections','Flora','No','SRR-90001WHT','NO','White'])
+        s.append([None,None,None,None,None,None,None,None,None,None,None,None,None,'Yellow'])
+        b=io.BytesIO();w.save(b);b.seek(0);events=[];app.extract(b,events)
+        self.assertIn('conflicting_block_instructions',{e['issue'] for e in events})

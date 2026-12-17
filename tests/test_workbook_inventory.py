@@ -238,3 +238,31 @@ class SingleKaratStoneTests(unittest.TestCase):
             self.assertEqual(parsed['sides'][0]['shape'],shape)
             self.assertEqual(parsed['sides'][0]['color'],color)
             self.assertEqual(parsed['sides'][0]['carat'],0.743)
+
+class SourceStoneRefreshTests(unittest.TestCase):
+    def source(self):
+        return confirmed(total_dia=2.38,sides=[
+            {'shape':'Round','color':'White','pcs':1,'carat':0.03,'description':'RND - WHSR - SI1'},
+            {'shape':'Oval','color':'White','pcs':1,'carat':0.25,'description':'OVL - WHSR - SI1'},
+            {'shape':'Hexagon','color':'Brown','pcs':1,'carat':2.10,'description':'HXA - BRSR - VS1'}])
+
+    def test_explicit_stone_rule_refreshes_incomplete_saved_profile(self):
+        profile=row();profile.update({'Weight':'2.38','Side Carat Weight':'0.28','Side Total Stones':'2','Shape':'Round','Side Stone Shape':'Round','Comments':'old'})
+        config=rules([profile]);config['source_stone_overrides']={profile['Stock Number']:{'shape':'Hexagon'}}
+        result,report=build_from_items([self.source()],rules=config)
+        self.assertTrue(report['summary']['publish_ready'])
+        out=result.iloc[0]
+        self.assertEqual(out['Shape'],'Hexagon')
+        self.assertEqual(out['Side Carat Weight'],'2.38')
+        self.assertEqual(out['Side Total Stones'],'3')
+        self.assertEqual(out['Side Stone Shape'],'Mixed')
+        for shape in ['Round','Oval','Hexagon']:self.assertIn(shape,out['Comments'])
+        self.assertEqual(out['Total Price'],'100')
+
+    def test_override_cannot_hide_unrecognized_or_incomplete_stones(self):
+        for changes in [{'total_dia':3},{'unrecognized_stones':[{'description':'UNKNOWN'}]}]:
+            source=self.source();source.update(changes)
+            config=rules([row()]);config['source_stone_overrides']={row()['Stock Number']:{'shape':'Hexagon'}}
+            _,report=build_from_items([source],rules=config)
+            self.assertFalse(report['summary']['publish_ready'])
+            self.assertIn('source_stone_override_unresolved',set(report['issues']['issue']))

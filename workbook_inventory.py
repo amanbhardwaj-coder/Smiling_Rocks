@@ -180,6 +180,29 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             values={p.get(field,'') for p in candidates}
                             if len(values)==1:row[field]=next(iter(values))
                             else:issue('error','size_length_policy_conflict',sku,field)
+                    # Explicit private rules can refresh an incomplete historical
+                    # stone profile from the current, fully recognized source.
+                    stone_rule=rules.get('source_stone_overrides',{}).get(sku)
+                    if stone_rule:
+                        stones=item.get('centers',[])+item.get('sides',[])
+                        parsed_total=sum(s['carat'] for s in stones)
+                        expected=_number(item.get('total_dia'))
+                        valid=(stones and not item.get('unrecognized_stones')
+                               and stone_rule.get('shape') in {s['shape'] for s in stones}
+                               and (not expected or abs(_number(parsed_total)-expected)<=Decimal('0.01')))
+                        if not valid:
+                            issue('error','source_stone_override_unresolved',sku,
+                                  'Approved stone refresh requires recognized source stones, the approved shape and a matching total weight.')
+                        else:
+                            for field in ['Weight','Center Carat Weight','Center Color','Center Clarity',
+                                          'Side Carat Weight','Side Total Stones','Comments']:
+                                row[field]=fallback.get(field,'')
+                            row['Shape']=stone_rule['shape']
+                            sides=item.get('sides',[])
+                            side_shapes={s['shape'] for s in sides}
+                            row['Side Stone Shape']='Mixed' if len(side_shapes)>1 else next(iter(side_shapes),'')
+                            side_colors={s['color'] for s in sides}
+                            if len(side_colors)>1:row['Side Color']='Mixed'
                     current_group=COLLECTION_GROUPS.get(row.get('Config Field 13',''),'')
                     known_label=_key(style) in {_key(s) for s in rules.get('source_labels',{}).get(base,[])}
                     matching_style=_key(style)==_key(row.get('Jewelry Style'))

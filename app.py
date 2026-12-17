@@ -69,7 +69,7 @@ SHAPE_MAP = {
     'TRI':'Triangle','ASR':'Asscher','TAP':'Taper','HMN':'Half Moon','HRT':'Heart','HEART':'Heart',
     'MRQ':'Marquise','ELCUS':'Cushion Long','TRZ':'Trapezoid','MIX':'Mixed',
     'KTE':'Kite','KT':'Kite','KITE':'Kite',
-    'HXA':'Hexagon','CDL':'Cadillac',
+    'HXA':'Hexagon','CDL':'Cadillac','DMQ':'Dutch Marquise',
     'OCT':'Octagonal','OCTAGON':'Octagonal','OCTAGONAL':'Octagonal',
     'ROU':'Round','OV':'Oval','EM':'Emerald','EME':'Emerald','EC':'Emerald',
     'CU':'Cushion','CUSH':'Cushion','PRS':'Princess','PRIN':'Princess','PC':'Princess',

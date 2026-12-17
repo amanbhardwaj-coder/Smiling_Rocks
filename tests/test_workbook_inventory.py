@@ -229,7 +229,7 @@ class SingleKaratStoneTests(unittest.TestCase):
         self.assertIn('unrecognized_source_stone',set(report['issues']['issue']))
 
     def test_confirmed_shapes_are_parsed_with_color_and_weight(self):
-        for code,shape,color_code,color in [('HXA','Hexagon','BRSR','Brown'),('CDL','Cadillac','WHSR','White')]:
+        for code,shape,color_code,color in [('HXA','Hexagon','BRSR','Brown'),('CDL','Cadillac','WHSR','White'),('DMQ','Dutch Marquise','BRSR','Brown')]:
             w=Workbook();s=w.active;s.title='14K'
             s.append(['No.','Style No','Description','D. Pcs','Gm/Cts','DC','SRP'])
             s.append([1,'SRR-90001WHT',f'{code} - {color_code} - VS1',2,0.743,100,250])

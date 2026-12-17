@@ -63,6 +63,10 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         if len(signatures)>1:
             issue('error','conflicting_client_item','-'.join(key),'Different prices, defaults or instructions for this style/purity.',sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'));continue
         selected[key]=preferred[0]
+        for stone in preferred[0].get('unrecognized_stones',[]):
+            issue('error','unrecognized_source_stone',key[0]+'-'+key[1],
+                  'Confirm stone mapping: '+str(stone.get('description','')),
+                  sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
     by_base=defaultdict(list)
     for (base,purity),item in selected.items():by_base[base].append(item)
     groups=defaultdict(list);declared={};member_orders={};colors_by_base={};defaults_by_base={}
@@ -147,7 +151,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
             default=defaults_by_base[base]
             colors=colors_by_base[base]
             purities={i['purity'] for i in by_base[base]}
-            if any(i.get('available_metals_present') for i in by_base[base]) and purities!={'14K','18K'}:
+            if any(i.get('available_metals_present') for i in by_base[base]) and declared[base][2]=='yes' and purities!={'14K','18K'}:
                 issue('error','missing_karat_prices',base,'Both 14K and 18K prices are required; absent prices are not invented.')
             if default not in colors:
                 issue('error','default_color_not_available',base,'The existing default color is not listed in Available Metals.')
@@ -267,4 +271,5 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
     reports=dict(summary=summary,issues=issue_df,client_actions=issue_df.groupby(['severity','issue','action']).size().reset_index(name='occurrences'),
                  differences=empty,master_trace=pd.DataFrame(traces),availability_audit=pd.DataFrame(availability_trace),new_items=empty)
     return df,reports
+
 

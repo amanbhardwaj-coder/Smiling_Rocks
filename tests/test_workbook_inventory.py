@@ -211,3 +211,30 @@ class FlexibleLayoutTests(unittest.TestCase):
         s.append([None,None,None,None,None,None,None,None,None,None,None,None,None,'Yellow'])
         b=io.BytesIO();w.save(b);b.seek(0);events=[];app.extract(b,events)
         self.assertIn('conflicting_block_instructions',{e['issue'] for e in events})
+
+
+class SingleKaratStoneTests(unittest.TestCase):
+    def test_standalone_no_accepts_only_uploaded_14k(self):
+        source=confirmed(columns='NO')
+        source['instructions'].update(variation='No',available_metals='White')
+        source['available_metals_present']=True
+        result,report=build_from_items([source],rules=rules([row()]))
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertEqual(list(result['Stock Number']),['SRR-90001WHT-14KW'])
+
+    def test_unknown_stone_blocks_readiness(self):
+        source=confirmed(unrecognized_stones=[{'description':'UNKNOWN - BRSR','pcs':1,'carat':2}])
+        _,report=build_from_items([source],rules=rules([row()]))
+        self.assertFalse(report['summary']['publish_ready'])
+        self.assertIn('unrecognized_source_stone',set(report['issues']['issue']))
+
+    def test_confirmed_shapes_are_parsed_with_color_and_weight(self):
+        for code,shape,color_code,color in [('HXA','Hexagon','BRSR','Brown'),('CDL','Cadillac','WHSR','White')]:
+            w=Workbook();s=w.active;s.title='14K'
+            s.append(['No.','Style No','Description','D. Pcs','Gm/Cts','DC','SRP'])
+            s.append([1,'SRR-90001WHT',f'{code} - {color_code} - VS1',2,0.743,100,250])
+            b=io.BytesIO();w.save(b);b.seek(0);parsed=app.extract(b)[0]
+            self.assertFalse(parsed['unrecognized_stones'])
+            self.assertEqual(parsed['sides'][0]['shape'],shape)
+            self.assertEqual(parsed['sides'][0]['color'],color)
+            self.assertEqual(parsed['sides'][0]['carat'],0.743)

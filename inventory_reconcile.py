@@ -330,12 +330,16 @@ def reconcile(items, reference, image_map=None, diagnostics=None):
     return result, reports
 
 
-def build_inventory(inputs, reference, image_map=None):
+def build_inventory(inputs, reference, image_map=None, barcodes=None):
     import app as core
     items, diagnostics = [], []
     for source in inputs:
         items.extend(core.extract(source, diagnostics))
-    return reconcile(items, reference, image_map, diagnostics)
+    result,reports=reconcile(items, reference, image_map, diagnostics)
+    if barcodes is not None:
+        from barcode_mapping import merge_barcodes
+        result,reports=merge_barcodes(result,barcodes,reports)
+    return result,reports
 
 
 def audit_zip(inventory, reports):
@@ -368,6 +372,13 @@ def render_audit(st, inventory, reports, key='reconciliation'):
     a.metric('Matched base styles', summary['matching_base_styles'])
     b.metric('New styles for review', summary['new_client_base_styles'])
     c.metric('Blocking issues', summary['blocking_issues'])
+    if 'barcode_matched_rows' in summary:
+        st.caption(f"Barcodes: {summary['barcode_matched_rows']} matched rows, "
+                   f"{summary['barcode_unmatched_rows']} unmatched rows; "
+                   f"{summary.get('barcode_invalid_source_rows',0)} invalid source rows.")
+        with st.expander('Barcode matching details'):
+            st.dataframe(reports['barcode_audit'],use_container_width=True,hide_index=True)
+            st.dataframe(reports['barcode_source_issues'],use_container_width=True,hide_index=True)
     if summary['blocking_issues']:
         st.error('Review required. Conflicting reference SKUs are excluded; unresolved source prices '
                  'and absent source rows retain reference values. This is a review export, not a publish-ready file.')
@@ -382,3 +393,4 @@ def render_audit(st, inventory, reports, key='reconciliation'):
         st.dataframe(reports['differences'], use_container_width=True, hide_index=True)
     st.download_button('Download inventory and audit reports', data=audit_zip(inventory, reports),
                        file_name='Smiling_Rocks_Inventory_Audit.zip', mime='application/zip', key=key)
+

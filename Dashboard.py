@@ -270,6 +270,8 @@ def smiling_rocks_converter() -> None:
             key="dashboard_img_file",
         )
 
+    barcode_file = st.file_uploader(
+        "3. Barcode sheet (optional): Stock Number and barcode No", type=["csv", "xlsx"], key="dashboard_barcode_upload")
     st.caption("Confirmation workbook + image CSV: no reference inventory upload is required.")
     with st.expander("Legacy reference comparison (optional)"):
         reference_file = st.file_uploader(
@@ -303,10 +305,10 @@ def smiling_rocks_converter() -> None:
                 reports = None
                 if reference_file is not None:
                     from inventory_reconcile import build_inventory
-                    df, reports = build_inventory(inputs, io.BytesIO(reference_file.getvalue()), image_map)
+                    df, reports = build_inventory(inputs, io.BytesIO(reference_file.getvalue()), image_map, barcodes=barcode_file)
                     unknown = set()
                 else:
-                    df, reports, unknown = core.convert_with_reports(inputs, image_map, collection=collection)
+                    df, reports, unknown = core.convert_with_reports(inputs, image_map, collection=collection, barcodes=barcode_file)
         except Exception as exc:
             st.error(f"Conversion failed: {exc}")
             st.stop()
@@ -496,4 +498,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 

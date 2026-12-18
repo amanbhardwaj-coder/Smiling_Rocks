@@ -609,42 +609,29 @@ def _build_comment(centers, sides):
 # ============================================================================
 # MAIN CONVERT
 # ============================================================================
-def convert(inputs, image_map=None, collection=DEFAULT_COLLECTION):
-    """Convert one or more MFG workbooks into a VDB-format DataFrame.
-
-    Args:
-        inputs:     list of MFG .xlsx file paths OR file-like objects.
-        image_map:  dict from load_image_map(), or None to skip image URLs.
-        collection: 'Auto', a main collection group, or a specific Config Field 13 collection.
-
-    Returns:
-        (df, unknown_remarks) where df has the 41 VDB columns and
-        unknown_remarks contains unresolved/ambiguous classification messages.
-        Unresolved fields are left blank for review.
-    """
-    image_map = image_map or {}
-    items = []
-    for p in inputs:
-        items.extend(extract(p))
-
-    if any(i.get('instructions_present') for i in items):
-        from workbook_inventory import build_from_items
-        from saved_inventory_rules import load_rules
-        df,reports=build_from_items(items,image_map,rules=load_rules(inputs))
-        return df,set(reports['issues'].loc[reports['issues']['severity']=='error','details'])
-    return convert_items(items, image_map, collection)
+def convert(inputs, image_map=None, collection=DEFAULT_COLLECTION, barcodes=None):
+    """Convert uploaded workbooks; optionally merge a barcode CSV/XLSX by exact SKU."""
+    df,reports,unknown=convert_with_reports(inputs,image_map,collection,barcodes=barcodes)
+    if reports is not None:
+        unknown=set(unknown)|set(reports['issues'].loc[reports['issues']['severity']=='error','details'])
+    return df,unknown
 
 
-def convert_with_reports(inputs, image_map=None, collection=DEFAULT_COLLECTION):
+def convert_with_reports(inputs, image_map=None, collection=DEFAULT_COLLECTION, barcodes=None):
     items=[]; diagnostics=[]
     for source in inputs:items.extend(extract(source,diagnostics))
     if any(i.get('instructions_present') for i in items):
         from workbook_inventory import build_from_items
         from saved_inventory_rules import load_rules
         df,reports=build_from_items(items,image_map,diagnostics,rules=load_rules(inputs))
-        return df,reports,set()
-    df,unknown=convert_items(items,image_map,collection)
-    return df,None,unknown
+        unknown=set()
+    else:
+        df,unknown=convert_items(items,image_map,collection)
+        reports=None
+    if barcodes is not None:
+        from barcode_mapping import merge_barcodes
+        df,reports=merge_barcodes(df,barcodes,reports)
+    return df,reports,unknown
 
 
 def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
@@ -744,6 +731,7 @@ def _run_cli(argv=None):
     ap = argparse.ArgumentParser(description="Convert MFG .xlsx files into VDB-format CSV.")
     ap.add_argument('inputs', nargs='+', help='MFG .xlsx file(s)')
     ap.add_argument('-o', '--output', default='VDB_Output.csv')
+    ap.add_argument('--barcodes', help='Barcode CSV/XLSX with Stock Number and barcode No columns.')
     ap.add_argument('--reference', help='Approved VDB inventory CSV; preserves curated groups and mappings, emits audit ZIP.')
     ap.add_argument('-i', '--images', default=None,
                     help='image-filename list CSV (single column)')
@@ -764,7 +752,7 @@ def _run_cli(argv=None):
     if a.reference:
         from pathlib import Path
         from inventory_reconcile import build_inventory, audit_zip
-        df, reports = build_inventory(a.inputs, a.reference, imap)
+        df, reports = build_inventory(a.inputs, a.reference, imap, barcodes=a.barcodes)
         df.to_csv(a.output, index=False)
         audit_path = Path(a.output).with_suffix('.audit.zip')
         audit_path.write_bytes(audit_zip(df, reports))
@@ -773,7 +761,7 @@ def _run_cli(argv=None):
         if reports['summary']['blocking_issues']:
             raise SystemExit(2)
         return
-    df,reports,unknown=convert_with_reports(a.inputs, imap, collection=a.collection)
+    df,reports,unknown=convert_with_reports(a.inputs, imap, collection=a.collection, barcodes=a.barcodes)
     df.to_csv(a.output, index=False)
     if reports is not None:
         from pathlib import Path
@@ -869,6 +857,8 @@ if __name__ == "__main__" and _running_under_streamlit():
             key="images",
         )
 
+    barcode_file = st.file_uploader(
+        "3. Barcode sheet (optional): Stock Number and barcode No", type=["csv", "xlsx"], key="barcode_upload")
     st.caption("Confirmation workbook + image CSV: no reference inventory upload is required.")
     with st.expander("Legacy reference comparison (optional)"):
         reference_file = st.file_uploader(
@@ -901,10 +891,10 @@ if __name__ == "__main__" and _running_under_streamlit():
                 reports = None
                 if reference_file is not None:
                     from inventory_reconcile import build_inventory
-                    df, reports = build_inventory(inputs, io.BytesIO(reference_file.getvalue()), image_map)
+                    df, reports = build_inventory(inputs, io.BytesIO(reference_file.getvalue()), image_map, barcodes=barcode_file)
                     unknown = set()
                 else:
-                    df, reports, unknown = convert_with_reports(inputs, image_map, collection=collection)
+                    df, reports, unknown = convert_with_reports(inputs, image_map, collection=collection, barcodes=barcode_file)
         except Exception as e:
             st.error(f"Conversion failed: {e}")
             st.stop()

@@ -56,3 +56,20 @@ Available Metals, Config field 11, Center Carat Weight, Shape and Config Field 6
 
 Available Ring Size and Available Config Field 7 are validated as explicit policies because the file contains no corresponding scalar size/length variation columns. Their full ranges cannot be inferred from one quoted sample size. The tool preserves these lists, reports invalid increments/order, and requests an approved policy rather than inventing sizes or lengths.
 
+
+
+## Uploaded barcode sheet
+
+Upload an optional CSV or XLSX in either UI, or supply it to the automation:
+
+```bash
+python app.py CLIENT.xlsx --images IMAGES.csv --barcodes BARCODES.xlsx -o inventory.csv
+```
+
+Python callers can pass `barcodes=path_or_file` to `convert`, `convert_with_reports`, or legacy `build_inventory`. Match headers `Stock Number` and `barcode No`; header names are case/spacing insensitive. The barcode merge runs after all inventory generation and saved-rule mapping, so uploaded matches override historical barcode values.
+
+Matching uses the complete variant stock number, including karat and color. No base-style or master-stock fallback is used. Multiple barcodes are retained as text and joined with ` # `; repeated stock rows are combined and duplicate codes are removed. Existing values survive blank or missing upload matches, with warnings. A barcode assigned to different output SKUs blocks readiness.
+
+Keep barcode cells as text to preserve leading zeros and all digits. XLSX numeric cells with an explicit zero-padding format preserve that padding. Scientific-notation text and Excel numeric values longer than 15 digits are rejected for affected output SKUs; unrelated invalid source rows are listed separately. The converter does not guess missing digits.
+
+The audit ZIP includes `barcode_audit.csv` and `barcode_source_issues.csv`, plus matched/unmatched/unused/invalid counts in `summary.json`. Missing matches are warnings; invalid matched rows and barcode collisions are errors. Review unmatched counts before importing. The upload remains optional for older integrations.

@@ -343,8 +343,8 @@ def build_inventory(inputs, reference, image_map=None, barcodes=None):
         removed=int(result['Master Stock'].isin(held_masters).sum())
         result=result[~result['Master Stock'].isin(held_masters)].copy()
         reports['summary']['excluded_reference_rows']=removed
-    if barcodes is not None:
-        from barcode_mapping import merge_barcodes
+    from barcode_mapping import merge_barcodes,has_invalid_saved_barcodes
+    if barcodes is not None or has_invalid_saved_barcodes(result):
         result,reports=merge_barcodes(result,barcodes,reports)
     from source_audit import attach_source_audit
     reports=attach_source_audit(result,reports,diagnostics)

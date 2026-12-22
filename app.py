@@ -655,8 +655,8 @@ def convert_with_reports(inputs, image_map=None, collection=DEFAULT_COLLECTION, 
     else:
         df,unknown=convert_items(items,image_map,collection)
         reports=None
-    if barcodes is not None:
-        from barcode_mapping import merge_barcodes
+    from barcode_mapping import merge_barcodes,has_invalid_saved_barcodes
+    if barcodes is not None or has_invalid_saved_barcodes(df):
         df,reports=merge_barcodes(df,barcodes,reports)
     from source_audit import attach_source_audit
     reports=attach_source_audit(df,reports,diagnostics)

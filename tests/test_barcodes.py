@@ -62,10 +62,40 @@ class BarcodeTests(unittest.TestCase):
         self.assertEqual(report['summary']['barcode_invalid_source_rows'],1)
         self.assertEqual(len(report['barcode_source_issues']),1)
 
-    def test_relevant_bad_row_blocks(self):
-        _,report=merge_barcodes(pd.DataFrame({'Stock Number':['A']}),io.StringIO('Stock Number,barcode No\nA,7.89E+13\n'))
-        self.assertFalse(report['summary']['publish_ready'])
-        self.assertIn('invalid_uploaded_barcode',set(report['issues']['issue']))
+    def test_relevant_bad_row_is_blank_and_warning(self):
+        frame=pd.DataFrame({'Stock Number':['A'],'barcode No':['000123']})
+        result,report=merge_barcodes(frame,io.StringIO('Stock Number,barcode No\nA,7.89E+13\n'))
+        self.assertEqual(result.iloc[0]['barcode No'],'')
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertEqual(report['summary']['blocking_issues'],0)
+        warning=report['issues'].query("issue == 'invalid_uploaded_barcode'").iloc[0]
+        self.assertEqual(warning.severity,'warning')
+        self.assertEqual(str(warning.source_row),'2')
+        self.assertEqual(report['barcode_audit'].iloc[0].status,'invalid_blank')
+
+    def test_scientific_notation_fallbacks_are_cleared_without_duplicate_block(self):
+        frame=pd.DataFrame({'Stock Number':['A','B','C'],'barcode No':['7.05E+13','7.05E+13','00123']})
+        data=io.StringIO('Stock Number,barcode No\nA,7.05E+13\n')
+        result,report=merge_barcodes(frame,data)
+        self.assertEqual(list(result['barcode No']),['','','00123'])
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertIn('invalid_saved_barcode',set(report['issues']['issue']))
+        self.assertNotIn('barcode_assigned_to_multiple_skus',set(report['issues']['issue']))
+
+    def test_good_upload_wins_over_invalid_upload_or_saved_code(self):
+        data=io.StringIO('Stock Number,barcode No\nA,7.05E+13\nA,000456\n')
+        result,report=merge_barcodes(pd.DataFrame({'Stock Number':['A'],'barcode No':['7.05E+13']}),data)
+        self.assertEqual(result.iloc[0]['barcode No'],'000456')
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertEqual(report['summary']['barcode_invalid_source_rows'],1)
+
+    def test_no_upload_still_removes_invalid_saved_values(self):
+        frame=pd.DataFrame({'Stock Number':['A','B'],'barcode No':['7.05E+13','00123']})
+        with patch.object(app,'extract',return_value=[{}]),patch.object(app,'convert_items',return_value=(frame,set())):
+            result,report,_=app.convert_with_reports(['input'])
+        self.assertEqual(list(result['barcode No']),['','00123'])
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertIn('invalid_saved_barcode',set(report['issues']['issue']))
 
     def test_cli_accepts_upload_and_writes_barcode_audit(self):
         import tempfile
@@ -82,3 +112,4 @@ class BarcodeTests(unittest.TestCase):
             result=pd.read_csv(output,dtype=str,keep_default_na=False)
             self.assertEqual(result.iloc[0]['barcode No'],'000123 # 000456')
             with ZipFile(output.with_suffix('.audit.zip')) as z:self.assertIn('barcode_audit.csv',z.namelist())
+

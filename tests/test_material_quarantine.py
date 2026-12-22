@@ -8,10 +8,11 @@ from test_inventory_reconcile import row
 from workbook_inventory import build_from_items
 
 
-def mixed_book():
+def mixed_book(include_unknown=True):
     w=Workbook();s=w.active;s.title='14K'
     s.append(['No.','Style No','Description','D. Pcs','Gm/Cts','DC','SRP','DEFAULT METAL COLOR'])
     for n,base,metal in [(1,'SRR-90001WHT','WG'),(2,'SRBH-90002WHT',' SILVER'),(3,'SRR-90003WHT','BLUE'),(4,'SRNL-90004WHT','14K - FINDING'),(5,'SRR-90005WHT','YG')]:
+        if not include_unknown and metal=='BLUE':continue
         s.append([n,base,'RING',None,None,100,250,metal]);s.append([None,None,'RND - WHSR',1,.5])
     b=io.BytesIO();w.save(b);b.seek(0);return b
 
@@ -27,9 +28,21 @@ class MaterialQuarantineTests(unittest.TestCase):
         result,report,_=app.convert_with_reports([mixed_book()])
         self.assertEqual(len(result),6)
         self.assertEqual(report['summary']['quarantined_source_rows'],3)
+        self.assertEqual(report['summary']['approved_excluded_source_rows'],2)
+        self.assertEqual(report['summary']['unapproved_excluded_source_rows'],1)
         self.assertFalse(report['summary']['safe_for_replacement'])
         self.assertTrue(report['summary']['partial_output'])
         self.assertEqual(len(report['quarantined_source_rows']),3)
+
+    def test_approved_materials_are_audited_but_not_partial(self):
+        result,report,_=app.convert_with_reports([mixed_book(include_unknown=False)])
+        self.assertEqual(len(result),6)
+        summary=report['summary']
+        self.assertEqual(summary['approved_excluded_source_rows'],2)
+        self.assertEqual(summary['unapproved_excluded_source_rows'],0)
+        self.assertTrue(summary['safe_for_replacement'])
+        self.assertTrue(summary['publish_ready'])
+        self.assertFalse(summary['partial_output'])
 
     def test_all_unsupported_returns_audited_empty_result(self):
         result,report,_=app.convert_with_reports([quotation('14K',{'DC':49,'SRP':125},default='SILVER')])

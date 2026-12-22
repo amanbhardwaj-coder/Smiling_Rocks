@@ -256,7 +256,8 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         claimed.update(members)
         group_specs.append((members,base,signature[4]))
     output=[]
-    source_bases={i['base'] for i in items}|{d.get('stock_number') for d in diagnostics or [] if d.get('quarantined')}
+    from source_audit import is_approved_material_exclusion
+    source_bases={i['base'] for i in items}|{d.get('stock_number') for d in diagnostics or [] if d.get('quarantined') and not is_approved_material_exclusion(d)}
     bad_bases={b for b in source_bases if any(e['severity']=='error' and e['stock_number'] in (b,str(b)+'-14K',str(b)+'-18K') for e in events)}
     for members,owner,columns in group_specs:
         bases=[b for b in members if b in declared]

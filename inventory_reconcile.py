@@ -363,6 +363,7 @@ def audit_zip(inventory, reports):
         archive.writestr('READ_ME.txt',
             'REVIEW EXPORT: read summary.json and client_actions.csv before importing.\n'
             'quarantined_source_rows.csv lists excluded material/default-metal source blocks.\n'
+            'Approved Silver/Finding exclusions are intentional; other exclusions or reference group omissions require review.\n'
             'partial_output=true or safe_for_replacement=false forbids delete-missing/full replacement.\n'
             'inventory_review.csv preserves curated reference metadata and applies only unambiguous client prices/default masters.\n'
             'Conflicting reference SKUs are excluded. Missing source items and ambiguous source prices retain reference values for review.\n'

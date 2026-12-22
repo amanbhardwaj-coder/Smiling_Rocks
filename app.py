@@ -462,10 +462,12 @@ def extract(path_or_file, diagnostics=None):
             if item.get('metal_problem'):
                 raw=item.get('default_color_raw','')
                 known=bool(re.search(r'\b(?:SILVER|STERLING|FINDING)\b',raw,re.I))
+                from source_audit import is_approved_material_exclusion
+                approved=is_approved_material_exclusion(dict(quarantined=True,issue='unsupported_material' if known else 'unknown_default_metal',raw_value=raw))
                 diagnostics.append(dict(severity='warning',issue='unsupported_material' if known else 'unknown_default_metal',
                     stock_number=item.get('base',''),sheet=sheet_name,source_row=item.get('source_row'),
                     raw_value=raw,quarantined=True,details=item['metal_problem'],
-                    action='Excluded from output. Confirm material, SKU convention and source price before enabling this item.'))
+                    action=('Intentional Silver/Finding omission; no correction needed for this gold catalog.' if approved else 'Excluded from output. Confirm material, SKU convention and source price before enabling this item.')))
                 return
             if combined:
                 for karat in ('14K', '18K'):
@@ -799,6 +801,8 @@ def _run_cli(argv=None):
         print(reports['summary'])
         if reports['summary'].get('partial_output'):
             print('PARTIAL OUTPUT: excluded source rows are in the audit; use update-only import, never delete missing items.')
+        elif reports['summary'].get('approved_excluded_source_rows'):
+            print('Approved Silver/Finding omissions are listed in the audit; they do not prevent publishing.')
         if reports['summary']['blocking_issues']:raise SystemExit(2)
     print(f"Wrote {len(df)} rows -> {a.output}")
     n_styles = df['Stock Number'].str.replace(r'-..K[WYR]+$', '', regex=True).nunique()

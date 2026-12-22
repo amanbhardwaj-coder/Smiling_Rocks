@@ -66,3 +66,57 @@ def load_rules(sources=None):
     if private_path:
         with open(private_path,'rb') as f:return json.loads(zlib.decompress(f.read()))
     return {'profiles':{},'source_labels':{}}
+
+
+
+def embed_rules(source, destination, rules):
+    """Embed private rules without rewriting any existing product/photo ZIP part.
+
+    This does not publish catalogue contents. Callers keep the resulting workbook
+    and JSON/zlib payload private; only this generic writer belongs in Git.
+    """
+    from pathlib import Path
+    import re
+    source=Path(source);destination=Path(destination)
+    encoded=base64.b64encode(zlib.compress(json.dumps(rules,separators=(',',':')).encode())).decode()
+    tag=lambda name:'{'+NS['s']+'}'+name
+    with zipfile.ZipFile(source) as original:
+        book=E.fromstring(original.read('xl/workbook.xml'));rels=E.fromstring(original.read('xl/_rels/workbook.xml.rels'))
+        types=E.fromstring(original.read('[Content_Types].xml'));sheets=book.find(tag('sheets'))
+        existing=next((s for s in sheets if s.get('name')=='_VDB_Rules'),None)
+        if existing is None:
+            index=max([int(re.search(r'sheet(\d+)\.xml$',n)[1]) for n in original.namelist() if re.search(r'^xl/worksheets/sheet\d+\.xml$',n)]+[0])+1
+            part=f'xl/worksheets/sheet{index}.xml'
+            rid='rId'+str(max([int(m[1]) for r in rels if (m:=re.fullmatch(r'rId(\d+)',r.get('Id','')))]+[0])+1)
+            E.SubElement(sheets,tag('sheet'),{'name':'_VDB_Rules','sheetId':str(max(int(s.get('sheetId')) for s in sheets)+1),
+                             '{'+NS['r']+'}id':rid,'state':'veryHidden'})
+            E.SubElement(rels,'{http://schemas.openxmlformats.org/package/2006/relationships}Relationship',
+                Id=rid,Type=NS['r']+'/worksheet',Target=part[3:])
+            E.SubElement(types,'{http://schemas.openxmlformats.org/package/2006/content-types}Override',PartName='/'+part,
+                ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml')
+        else:
+            existing.set('state','veryHidden');rid=existing.get('{'+NS['r']+'}id')
+            target=next(r.get('Target') for r in rels if r.get('Id')==rid)
+            part=target.lstrip('/') if target.startswith('/') else str(PurePosixPath('xl')/target)
+        root=E.Element(tag('worksheet'));data=E.SubElement(root,tag('sheetData'))
+        values={1:'VDB_RULES_V1',2:'Private reviewed inventory conventions. Keep this sheet.',3:str(rules.get('revision',''))}
+        values.update({n+4:encoded[start:start+30000] for n,start in enumerate(range(0,len(encoded),30000))})
+        for number,value in values.items():
+            r=E.SubElement(data,tag('row'),r=str(number));c=E.SubElement(r,tag('c'),r=f'A{number}',t='inlineStr')
+            E.SubElement(E.SubElement(c,tag('is')),tag('t')).text=value
+        updates={part:E.tostring(root,encoding='utf-8',xml_declaration=True),
+                 'xl/workbook.xml':E.tostring(book,encoding='utf-8',xml_declaration=True),
+                 'xl/_rels/workbook.xml.rels':E.tostring(rels,encoding='utf-8',xml_declaration=True),
+                 '[Content_Types].xml':E.tostring(types,encoding='utf-8',xml_declaration=True)}
+        destination.parent.mkdir(parents=True,exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=destination.parent,suffix='.xlsx',delete=False) as handle:temporary=Path(handle.name)
+        try:
+            with zipfile.ZipFile(temporary,'w',zipfile.ZIP_DEFLATED,allowZip64=True) as output:
+                for info in original.infolist():
+                    if info.filename in updates:output.writestr(info,updates[info.filename])
+                    else:
+                        with original.open(info.filename) as inp,output.open(info,'w') as out:shutil.copyfileobj(inp,out)
+                if part not in original.namelist():output.writestr(part,updates[part])
+            os.replace(temporary,destination)
+        finally:
+            temporary.unlink(missing_ok=True)

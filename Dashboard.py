@@ -332,7 +332,7 @@ def smiling_rocks_converter() -> None:
     st.markdown("---")
     st.subheader("Results")
     reports = st.session_state.get("sr_inventory_audit")
-    needs_review = bool(reports and reports['summary']['blocking_issues'])
+    needs_review = bool(reports and not reports['summary']['publish_ready'])
     if reports:
         from inventory_reconcile import render_audit
         render_audit(st, df, reports, key='dashboard_audit_download')
@@ -498,5 +498,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 

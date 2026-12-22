@@ -7,6 +7,9 @@ Uploaded grouping instructions and per-purity prices remain authoritative.
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 import re
+import json
+import hashlib
+from copy import deepcopy
 import pandas as pd
 from saved_inventory_rules import load_rules
 from metal_colors import parse_colors, parse_color, COLOR_NAMES
@@ -43,6 +46,41 @@ def _group_name(value):
             'men':'Men\'s','mens':'Men\'s','zulu':'Men\'s'}.get(k,'')
 
 
+HIERARCHY=('metal','shape','stonecolor','centercaratweight','caratweight','ringsize','length')
+
+
+def instruction_fingerprint(raw):
+    """Match reviewed missing instructions without overriding later client edits."""
+    content={str(k):str(v or '').strip() for k,v in raw.items()}
+    return hashlib.sha256(json.dumps(content,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+
+def classification_fingerprint(raw):
+    return instruction_fingerprint({k:raw.get(k,'') for k in ('collection','style')})
+
+
+def stone_fingerprint(item):
+    content={k:item.get(k,[]) for k in ['centers','sides','unrecognized_stones']}
+    content['total_dia']=str(item.get('total_dia',0))
+    return hashlib.sha256(json.dumps(content,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+
+def _canonical_instructions(raw, base, rules, profiles):
+    raw=dict(raw)
+    known={_key(v) for v in rules.get('source_labels',{}).get(base,[])}
+    styles={p.get('Jewelry Style','') for p in profiles}-{''}
+    if _key(raw.get('style','')) in known and len(styles)==1:raw['style']=next(iter(styles))
+    raw['collection']=_group_name(raw.get('collection','')) or str(raw.get('collection','')).strip()
+    raw['variation']=str(raw.get('variation','')).strip().title()
+    raw['styles']=','.join(dict.fromkeys(v.strip().upper() for v in re.split('[,#;\n]+',str(raw.get('styles',''))) if v.strip()))
+    columns={ALIASES.get(_key(v),_key(v)) for v in re.split('[,#;\n]+',str(raw.get('columns',''))) if v.strip()}
+    raw['columns']=','.join([v for v in HIERARCHY if v in columns]+sorted(columns-set(HIERARCHY)))
+    if raw.get('available_metals'):
+        try:raw['available_metals']=','.join(sorted(parse_colors(raw['available_metals'])))
+        except ValueError:pass
+    return raw
+
+
 def build_from_items(items, image_map=None, diagnostics=None, rules=None):
     import app as core
     from collection_mappings import COLLECTION_GROUPS
@@ -54,8 +92,18 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
     for d in diagnostics or []:issue(d.get('severity','error'),d.get('issue','parse_error'),'',d.get('details',''),sheet=d.get('sheet'),source_row=d.get('source_row'))
     profiles_by_base=defaultdict(list)
     for sku,entries in profiles.items():profiles_by_base[_sku_base(sku)].extend(entries)
+    profile_is_unique={b:all(len(profiles.get(p['Stock Number'],[]))==1 for p in entries) for b,entries in profiles_by_base.items()}
     indexed=defaultdict(list)
-    for i in items:indexed[i['base'],i['purity']].append(i)
+    for original in items:
+        i=deepcopy(original);raw=i.get('instructions',{})
+        for fallback in rules.get('confirmed_instruction_fallbacks',{}).get(i['base'],[]):
+            if fallback.get('fingerprint')==instruction_fingerprint(raw):
+                updates={k:v for k,v in fallback.get('values',{}).items() if k in ('variation','styles','columns')}
+                raw=dict(raw,**updates)
+                issue('warning','approved_instruction_fallback',i['base'],'Using reviewed grouping for unchanged client instructions.',sheet=i.get('sheet'),source_row=i.get('source_row'))
+                break
+        i['instructions']=_canonical_instructions(raw,i['base'],rules,profiles_by_base.get(i['base'],[]))
+        indexed[i['base'],i['purity']].append(i)
     selected={}
     for key,rows in indexed.items():
         preferred=[i for i in rows if i.get('combined')] or rows
@@ -63,9 +111,16 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         if len(signatures)>1:
             issue('error','conflicting_client_item','-'.join(key),'Different prices, defaults or instructions for this style/purity.',sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'));continue
         selected[key]=preferred[0]
+        reviewed_stones=rules.get('approved_stone_fingerprints',{}).get(key[0],[])
+        if reviewed_stones and stone_fingerprint(preferred[0]) not in reviewed_stones:
+            issue('error','source_stone_data_changed',key[0]+'-'+key[1],'Source stone composition/weight changed; review the saved stone assignment before reuse.',sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
+        approved=stone_fingerprint(preferred[0]) in rules.get('approved_stone_fingerprints',{}).get(key[0],[])
+        approved=approved and profile_is_unique.get(key[0],False)
+        if preferred[0].get('unrecognized_stones') and any(_sku_base(sku)==key[0] for sku in rules.get('source_stone_overrides',{})):
+            issue('error','source_stone_override_unresolved',key[0]+'-'+key[1],'Approved stone refresh requires recognized source stones; source rows remain unresolved.')
         for stone in preferred[0].get('unrecognized_stones',[]):
-            issue('error','unrecognized_source_stone',key[0]+'-'+key[1],
-                  'Confirm stone mapping: '+str(stone.get('description','')),
+            issue('warning' if approved else 'error','approved_stone_profile' if approved else 'unrecognized_source_stone',key[0]+'-'+key[1],
+                  ('Unchanged source uses the approved saved stone profile: ' if approved else 'Confirm stone mapping: ')+str(stone.get('description','')),
                   sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
     by_base=defaultdict(list)
     for (base,purity),item in selected.items():by_base[base].append(item)
@@ -126,7 +181,12 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
             continue
         signature=signatures[0];declared[base]=signature;groups[signature[3]].append(base)
     output=[]
+    source_bases={i['base'] for i in items}|{d.get('stock_number') for d in diagnostics or [] if d.get('quarantined')}
+    bad_bases={b for b in source_bases if any(e['severity']=='error' and e['stock_number'] in (b,str(b)+'-14K',str(b)+'-18K') for e in events)}
     for members,bases in groups.items():
+        unresolved=[b for b in members if b in source_bases and (b not in declared or b in bad_bases)]
+        if unresolved:
+            issue('error','group_source_member_unresolved',','.join(bases),'Entire group held because present source members are unresolved: '+','.join(sorted(unresolved)));continue
         inconsistent=[b for b in members if b in declared and declared[b][3]!=members]
         if inconsistent:
             issue('error','conflicting_group_membership',','.join(bases),'Use the same Variation Styles list on all present group members: '+','.join(inconsistent));continue
@@ -145,6 +205,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         invalid_prices=[i for i in records if any(_number(i.get(f)) is None or _number(i.get(f))<=0 for f in ['dc','srp'])]
         if invalid_prices:
             issue('error','invalid_client_prices',','.join(bases),'DC and SRP must be positive numeric values for every style/purity.');continue
+        group_error_start=len(events)
         group_rows=[]
         for base in members:
             collection,style=declared[base][:2]
@@ -206,7 +267,8 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     current_group=COLLECTION_GROUPS.get(row.get('Config Field 13',''),'')
                     known_label=_key(style) in {_key(s) for s in rules.get('source_labels',{}).get(base,[])}
                     matching_style=_key(style)==_key(row.get('Jewelry Style'))
-                    if not candidates or current_group!=_group_name(collection) or not (known_label or matching_style):
+                    approved_classification=classification_fingerprint(item.get('instructions',{})) in rules.get('approved_classification_inputs',{}).get(base,[])
+                    if not candidates or (not approved_classification and (current_group!=_group_name(collection) or not (known_label or matching_style))):
                         classification=core.resolve_classification({'base':base,'remark':style,'source_collection':'','source_style':style},collection)
                         c,st,cf,tags,message=classification
                         if not message:
@@ -233,6 +295,8 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     for field in ['Config Field 13','Jewelry Style','Config Field 14','Tags']:
                         if not row.get(field):issue('error','missing_classification',sku,field)
                     group_rows.append(row)
+        if any(e['severity']=='error' for e in events[group_error_start:]):
+            issue('error','group_mapping_unresolved',','.join(members),'Entire group held until its mapping/source errors are resolved.');continue
         # Any listed style can be the parent. Pick the first listed style
         # having an uploaded 14K variant in its own existing default color.
         master='';master_style='';master_default=''
@@ -249,8 +313,15 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
             row['Default Metal (MASTER STOCK)']=COLOR_NAMES[master_default]+' Gold'
         # Ordered columns define parent-to-child option dependencies.
         parents=[]
+        # The hierarchy orders applicable selectors; a scalar constant is a
+        # product detail even when a broad template declares that dimension.
+        active_columns=[]
         for name in columns:
             field,available=DIMENSIONS[name]
+            if field and len({_option_key(r.get(field,'')) for r in group_rows if str(r.get(field,'')).strip()}) <= 1:
+                for row in group_rows:row[available]=''
+                continue
+            active_columns.append(name)
             if field is None:
                 values={r.get(available,'') for r in group_rows}
                 if not any(values):issue('error','missing_option_policy',master,'Provide an approved '+name+' range; it cannot be inferred from one sample size.')
@@ -276,9 +347,9 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                 if value:option_groups[value]=option_groups.get(value,0)+1
             for value,count in option_groups.items():
                 availability_trace.append(dict(master_stock=master,column=available,source_column=field or 'saved size/length policy',
-                                               options=value,rows=count,declared_order=','.join(columns)))
+                                               options=value,rows=count,declared_order=','.join(active_columns)))
         traces.append(dict(master_stock=master,variation_styles=','.join(members),collection=collection,style=style,
-                           variation_columns=','.join(columns),master_style=master_style,default_color=master_default,variants=len(group_rows),
+                           variation_columns=','.join(active_columns),master_style=master_style,default_color=master_default,variants=len(group_rows),
                            rule='First listed style having an available 14K variant in its own default metal color.'))
         output.extend(group_rows)
     columns=list(core.COLUMNS)+['Default Metal (MASTER STOCK)','Best Selling Items ']
@@ -294,5 +365,6 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
     reports=dict(summary=summary,issues=issue_df,client_actions=issue_df.groupby(['severity','issue','action']).size().reset_index(name='occurrences'),
                  differences=empty,master_trace=pd.DataFrame(traces),availability_audit=pd.DataFrame(availability_trace),new_items=empty)
     return df,reports
+
 
 

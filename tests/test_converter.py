@@ -68,9 +68,11 @@ class ConverterTests(unittest.TestCase):
         self.assertTrue(df['Image Url 1'].str.endswith('_WY1.jpg').all())
 
     def test_unknown_two_tone_requires_colors(self):
-        with self.assertRaisesRegex(ValueError, 'DEFAULT METAL COLOR'):
-            app.convert([self.combined(default='Two Tone')])
+        result,report,_=app.convert_with_reports([self.combined(default='Two Tone')])
+        self.assertTrue(result.empty)
+        self.assertIn('unknown_default_metal',set(report['issues']['issue']))
 
 
 if __name__ == '__main__':
     unittest.main()
+

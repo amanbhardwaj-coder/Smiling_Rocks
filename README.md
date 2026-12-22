@@ -73,3 +73,22 @@ Matching uses the complete variant stock number, including karat and color. No b
 Keep barcode cells as text to preserve leading zeros and all digits. XLSX numeric cells with an explicit zero-padding format preserve that padding. Scientific-notation text and Excel numeric values longer than 15 digits are rejected for affected output SKUs; unrelated invalid source rows are listed separately. The converter does not guess missing digits.
 
 The audit ZIP includes `barcode_audit.csv` and `barcode_source_issues.csv`, plus matched/unmatched/unused/invalid counts in `summary.json`. Missing matches are warnings; invalid matched rows and barcode collisions are errors. Review unmatched counts before importing. The upload remains optional for older integrations.
+
+
+
+## Reviewed client master and material exclusions (December 2026)
+
+Use the current client master **with its hidden `_VDB_Rules` sheet intact**. Alternatively set `SMILING_ROCKS_RULES_FILE` to the private `smiling_rocks_rules.json.zlib` delivered with it. The plain client catalogue has no approved metadata payload by itself. Deploy the Python code and the matching private rules together. Keep the workbook and rule catalogue out of this public repository.
+
+- Silver and finding/component rows are currently excluded pending material, SKU suffix, and price-source confirmation. No gold variants, suffixes or prices are invented for them.
+- Any unknown DEFAULT METAL COLOR excludes its entire source block and produces a row in `quarantined_source_rows.csv` (style, sheet, source row, original value and action), while healthy blocks continue. This also applies to wrapped XLSX ZIPs and reference mode. A substring such as White inside White Silver does not imply gold.
+- Quotation-only conversions now emit an audit when rows are excluded. All-excluded workbooks return an audited empty review result and exit 2, never an importable empty feed.
+- `partial_output: true` and `safe_for_replacement: false` mean **update-only review**, never delete-missing/full replacement. `publish_ready` stays false for partial output. A valid partial quotation export can exit 0; genuine source/mapping conflicts still exit 2 after the CSV and audit ZIP have been written.
+- Do not make n8n send files to `/Jewelry` solely because a CSV exists. Read `summary.json` in the audit ZIP. Full replacement requires `publish_ready: true` and `safe_for_replacement: true`. Existing blocking price/group/metadata conflicts still require confirmation.
+- Saved profiles contain reviewed stone, classification and size conventions, never DC/SRP prices or image URLs. Uploaded prices always win when unambiguous. Barcode uploads continue to match exact variant SKUs and preserve text/leading zeros.
+- Reviewed instruction fallbacks only apply to the exact unchanged source instruction fingerprint, and can fill grouping/variation instructions only. They cannot override uploaded colors, defaults or prices. Changed instructions are validated normally.
+- Previously approved source stone codes may reuse an unambiguous profile only while the exact source stone fingerprint remains unchanged. New codes, changed stone composition/weight, and ambiguous saved profiles remain audit errors.
+- Parent-to-child order is Metal, Shape, Stone Color, Center Carat Weight, Carat Weight, restricted to the declared applicable fields. Constant scalar details do not become selectors. Size/length policies are retained.
+- A source member present with unresolved conflicts is not a missing future style: its whole related group is held rather than reassigned to another master.
+
+Tests: `python -m unittest discover -s tests -q`.

@@ -364,15 +364,15 @@ def _metal_color(value):
     text = _txt(value).upper()
     if not text:
         return 'W'
-    compact = re.sub(r'[^A-Z]', '', text)
-    aliases = {'WG': 'W', 'YG': 'Y', 'RG': 'R', 'W': 'W', 'Y': 'Y', 'R': 'R'}
-    if compact in aliases:
-        return aliases[compact]
-    if re.fullmatch(r'[WYR]{2,3}', compact):
-        return ''.join(dict.fromkeys(compact))
-    colors = re.findall(r'WHITE|YELLOW|ROSE|WG|YG|RG', text)
-    if colors:
-        return ''.join(dict.fromkeys(c[0] for c in colors))
+    # Match the entire value. A color word inside "White Silver" or an
+    # unexpected token must never turn a non-gold item into gold.
+    compact = re.sub(r'(?:14|18)\s*K', '', text)
+    compact = re.sub(r'GOLD|TWO[\s-]*TONE', '', compact)
+    compact = re.sub(r'[^A-Z]', '', compact)
+    for word, code in [('WHITE','W'),('YELLOW','Y'),('ROSE','R'),('WG','W'),('YG','Y'),('RG','R')]:
+        compact = compact.replace(word, code)
+    if re.fullmatch(r'[WYR]{1,3}', compact) and len(set(compact)) == len(compact):
+        return compact
     raise ValueError(f"Unrecognized DEFAULT METAL COLOR {value!r}; specify colors (e.g. WY for two tone).")
 
 
@@ -447,6 +447,14 @@ def extract(path_or_file, diagnostics=None):
                                     'sheet': sheet_name, 'source_row': item.get('source_row'),
                                     'details': 'Numbered item block has no recognized SR stock number.'})
                 return
+            if item.get('metal_problem'):
+                raw=item.get('default_color_raw','')
+                known=bool(re.search(r'\b(?:SILVER|STERLING|FINDING)\b',raw,re.I))
+                diagnostics.append(dict(severity='warning',issue='unsupported_material' if known else 'unknown_default_metal',
+                    stock_number=item.get('base',''),sheet=sheet_name,source_row=item.get('source_row'),
+                    raw_value=raw,quarantined=True,details=item['metal_problem'],
+                    action='Excluded from output. Confirm material, SKU convention and source price before enabling this item.'))
+                return
             if combined:
                 for karat in ('14K', '18K'):
                     items.append(dict(item, purity=karat, dc=item['prices'][karat][0],
@@ -475,6 +483,12 @@ def extract(path_or_file, diagnostics=None):
                 # (newer MFG files put the category there instead).
                 remark_val     = _txt(cell(row, 'remark'))
                 collection_val = _txt(cell(row, 'collection'))
+                try:
+                    default_color = _metal_color(cell(row, 'default_color'))
+                    metal_problem = ''
+                except ValueError as error:
+                    default_color = ''
+                    metal_problem = str(error)
                 cur = {
                     'sheet': sheet_name, 'source_row': r + 1, 'purity': purity, 'combined': combined,
                     'instructions_present': 'declared_collection' in idx,
@@ -489,7 +503,8 @@ def extract(path_or_file, diagnostics=None):
                     'source_errors': [f'{f}: {_txt(cell(row, f))}' for f in
                                       ('collection', 'dc', 'srp', '14kdc', '18kdc', '14ksrp', '18ksrp')
                                       if _txt(cell(row, f)).startswith('#')],
-                    'default_color': _metal_color(cell(row, 'default_color')),
+                    'default_color': default_color,
+                    'metal_problem': metal_problem,
                     'variation': _txt(cell(row, 'variation')),
                     'prices': {k: (_num(cell(row, k.lower() + 'dc')),
                                    _num(cell(row, k.lower() + 'srp')))
@@ -566,7 +581,7 @@ def extract(path_or_file, diagnostics=None):
             finish(cur)
             cur = None
     wb.close()
-    if not items:
+    if not items and not diagnostics:
         raise ValueError('No complete MFG items found. Check workbook headers and stock numbers.')
     return items
 
@@ -631,6 +646,8 @@ def convert_with_reports(inputs, image_map=None, collection=DEFAULT_COLLECTION, 
     if barcodes is not None:
         from barcode_mapping import merge_barcodes
         df,reports=merge_barcodes(df,barcodes,reports)
+    from source_audit import attach_source_audit
+    reports=attach_source_audit(df,reports,diagnostics)
     return df,reports,unknown
 
 
@@ -768,6 +785,8 @@ def _run_cli(argv=None):
         from inventory_reconcile import audit_zip
         Path(a.output).with_suffix('.audit.zip').write_bytes(audit_zip(df,reports))
         print(reports['summary'])
+        if reports['summary'].get('partial_output'):
+            print('PARTIAL OUTPUT: excluded source rows are in the audit; use update-only import, never delete missing items.')
         if reports['summary']['blocking_issues']:raise SystemExit(2)
     print(f"Wrote {len(df)} rows -> {a.output}")
     n_styles = df['Stock Number'].str.replace(r'-..K[WYR]+$', '', regex=True).nunique()
@@ -918,7 +937,7 @@ if __name__ == "__main__" and _running_under_streamlit():
         st.markdown("---")
         st.subheader("Results")
         reports = st.session_state.get("inventory_audit")
-        needs_review = bool(reports and reports['summary']['blocking_issues'])
+        needs_review = bool(reports and not reports['summary']['publish_ready'])
         if reports:
             from inventory_reconcile import render_audit
             render_audit(st, df, reports, key='standalone_audit_download')
@@ -996,6 +1015,7 @@ if __name__ == "__main__" and _running_under_streamlit():
 # ============================================================================
 elif __name__ == "__main__":
     _run_cli()
+
 
 
 

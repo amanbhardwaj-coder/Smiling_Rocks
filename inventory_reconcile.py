@@ -64,7 +64,7 @@ def reconcile(items, reference, image_map=None, diagnostics=None):
 
     for diagnostic in diagnostics or []:
         entry = dict(diagnostic)
-        event(entry.pop('severity', 'error'), entry.pop('issue', 'parse_error'), **entry)
+        event(entry.pop('severity', 'error'), entry.pop('issue', 'parse_error'), sku=entry.pop('stock_number',''), **entry)
 
     # Identical business rows can be deduplicated. A conflicting SKU has no
     # safe representative; exclude all its versions from the candidate export.
@@ -336,9 +336,18 @@ def build_inventory(inputs, reference, image_map=None, barcodes=None):
     for source in inputs:
         items.extend(core.extract(source, diagnostics))
     result,reports=reconcile(items, reference, image_map, diagnostics)
+    excluded={d.get('stock_number') for d in diagnostics if d.get('quarantined')}
+    if excluded:
+        bases=result['Stock Number'].str.replace(r'-(?:14K|18K)[WYR]+$','',regex=True)
+        held_masters=set(result.loc[bases.isin(excluded),'Master Stock'])
+        removed=int(result['Master Stock'].isin(held_masters).sum())
+        result=result[~result['Master Stock'].isin(held_masters)].copy()
+        reports['summary']['excluded_reference_rows']=removed
     if barcodes is not None:
         from barcode_mapping import merge_barcodes
         result,reports=merge_barcodes(result,barcodes,reports)
+    from source_audit import attach_source_audit
+    reports=attach_source_audit(result,reports,diagnostics)
     return result,reports
 
 
@@ -353,6 +362,8 @@ def audit_zip(inventory, reports):
         archive.writestr('summary.json', json.dumps(reports['summary'], indent=2))
         archive.writestr('READ_ME.txt',
             'REVIEW EXPORT: read summary.json and client_actions.csv before importing.\n'
+            'quarantined_source_rows.csv lists excluded material/default-metal source blocks.\n'
+            'partial_output=true or safe_for_replacement=false forbids delete-missing/full replacement.\n'
             'inventory_review.csv preserves curated reference metadata and applies only unambiguous client prices/default masters.\n'
             'Conflicting reference SKUs are excluded. Missing source items and ambiguous source prices retain reference values for review.\n'
             'new_items.csv contains unapproved default-color drafts, not live inventory additions.\n'
@@ -367,6 +378,8 @@ def audit_zip(inventory, reports):
 
 def render_audit(st, inventory, reports, key='reconciliation'):
     summary = reports['summary']
+    if summary.get('partial_output'):
+        st.warning(f"{summary['quarantined_source_rows']} source rows excluded. See quarantined_source_rows.csv; use update-only import, never delete missing items.")
     st.subheader('Inventory reconciliation')
     a, b, c = st.columns(3)
     a.metric('Matched base styles', summary['matching_base_styles'])
@@ -393,4 +406,5 @@ def render_audit(st, inventory, reports, key='reconciliation'):
         st.dataframe(reports['differences'], use_container_width=True, hide_index=True)
     st.download_button('Download inventory and audit reports', data=audit_zip(inventory, reports),
                        file_name='Smiling_Rocks_Inventory_Audit.zip', mime='application/zip', key=key)
+
 

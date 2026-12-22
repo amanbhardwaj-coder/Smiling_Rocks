@@ -77,7 +77,15 @@ SHAPE_MAP = {
     'TRIL':'Trilliant','TRL':'Trilliant','TRILLIANT':'Trilliant',
     'BQ':'Baguette','BAGT':'Baguette','TB':'Tapered Baguette','TAPB':'Tapered Baguette',
 }
+ADDITIONAL_STONE_CODES = {
+    "BKSR":"Black","PERL":"Pearl","VLSR":"Violet","ORSR":"Orange",
+    "MLCT":"Malachite","BKOX":"Black Onyx","SHEL":"Shell","PKSL":"Pink Shell",
+    "TRQS":"Turquoise","GSSR":"Green","OSSR":"Orange","PSSR":"Pink",
+    "YSSR":"Yellow","BLCK":"Black","DBSR":"Dark Brown","CTRN":"Citrine",
+    "FVYL":"Fancy Vivid Yellow",
+}
 COLOR_MAP = {
+    **ADDITIONAL_STONE_CODES,
     'WHSR':'White','WHT':'White','WHITE':'White',
     'BRSR':'Brown',
     'BLSR':'Blue','BSSR':'Blue','BLU':'Blue','BLUE':'Blue',
@@ -215,6 +223,10 @@ def resolve_classification(item, selection=DEFAULT_COLLECTION):
         group = COLLECTION_GROUPS[c]
         return c, style, cf14, _classification_tags(group, c, style, cf14), ''
 
+    # New Fancy Jazz styles use the established named collection/Fashion
+    # filter convention; exact historical SKU profiles are preserved upstream.
+    if not has_base_mapping and main=='Fashion Collections' and target=='Fancy Jazz' and style_key=='fancyjazz':
+        return 'Fancy Jazz','Fancy Jazz','Fashion',_classification_tags(main,'Fancy Jazz','Fancy Jazz','Fashion'),''
     # New fashion collections follow the named collection / Fashion pattern
     # only when the user explicitly selected that main group.
     if not candidates and main == 'Fashion Collections' and remark and not target:

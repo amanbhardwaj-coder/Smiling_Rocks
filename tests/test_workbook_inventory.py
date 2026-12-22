@@ -155,11 +155,14 @@ class ClientColorTests(unittest.TestCase):
         self.assertTrue(report['summary']['publish_ready'])
         self.assertEqual(set(result['Metal']),{'14K White Yellow Gold','18K White Yellow Gold','14K White Rose Gold','18K White Rose Gold'})
 
-    def test_explicit_list_requires_both_prices_and_default(self):
-        for source,kind in [([self.explicit()],'missing_karat_prices'),([self.explicit('Yellow'),self.explicit('Yellow',purity='18K')],'default_color_not_available')]:
-            _,report=build_from_items(source,rules=rules([row()]))
-            self.assertFalse(report['summary']['publish_ready'])
-            self.assertIn(kind,set(report['issues']['issue']))
+    def test_explicit_list_requires_both_prices_but_adds_default(self):
+        _,report=build_from_items([self.explicit()],rules=rules([row()]))
+        self.assertFalse(report['summary']['publish_ready'])
+        self.assertIn('missing_karat_prices',set(report['issues']['issue']))
+        result,report=build_from_items([self.explicit('Yellow'),self.explicit('Yellow',purity='18K')],rules=rules([row()]))
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertEqual(len(result),4)
+        self.assertIn('default_metals_added',set(report['issues']['issue']))
 
     def test_group_uses_first_listed_styles_own_default(self):
         a='SRR-90001WHT';b='SRR-90002WHT'
@@ -174,11 +177,11 @@ class ClientColorTests(unittest.TestCase):
         self.assertEqual(stats['accepted'],1)
         self.assertEqual(stats['skipped'],1)
 
-    def test_present_members_with_conflicting_lists_are_blocked(self):
+    def test_present_members_with_conflicting_lists_use_first(self):
         a='SRR-90001WHT';b='SRR-90002WHT'
-        _,report=build_from_items([confirmed(members=[a,b]),confirmed(base=b)],rules=rules([row(),row(base=b)]))
-        self.assertFalse(report['summary']['publish_ready'])
-        self.assertIn('conflicting_group_membership',set(report['issues']['issue']))
+        result,report=build_from_items([confirmed(members=[a,b]),confirmed(base=b)],rules=rules([row(),row(base=b)]))
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertEqual(set(result['Master Stock']),{a+'-14KW'})
 
 
 class FlexibleLayoutTests(unittest.TestCase):
@@ -266,3 +269,4 @@ class SourceStoneRefreshTests(unittest.TestCase):
             _,report=build_from_items([source],rules=config)
             self.assertFalse(report['summary']['publish_ready'])
             self.assertIn('source_stone_override_unresolved',set(report['issues']['issue']))
+

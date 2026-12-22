@@ -20,7 +20,7 @@ class ReviewedRuleTests(unittest.TestCase):
         self.assertNotIn('conflicting_client_item',set(report['issues']['issue']))
         b['dc']=111
         _,report=build_from_items([a,b],rules=config)
-        self.assertIn('conflicting_client_item',set(report['issues']['issue']))
+        self.assertIn('duplicate_client_item_first_used',set(report['issues']['issue']))
 
     def test_declared_fields_follow_hierarchy_without_inventing_dimensions(self):
         a='SRR-90001WHT';b='SRR-90002WHT'
@@ -41,7 +41,7 @@ class ReviewedRuleTests(unittest.TestCase):
         self.assertIn('approved_instruction_fallback',set(report['issues']['issue']))
         changed=deepcopy(source);changed['instructions']['styles']='SRR-90002WHT'
         _,report=build_from_items([changed],rules=config)
-        self.assertIn('incomplete_workbook_instructions',set(report['issues']['issue']))
+        self.assertIn('group_does_not_include_current_style',set(report['issues']['issue']))
 
     def test_known_stone_codes_use_approved_profile_but_new_codes_remain_blocked(self):
         from workbook_inventory import stone_fingerprint
@@ -80,12 +80,12 @@ class ApprovedClassificationTests(unittest.TestCase):
         self.assertIn('unresolved_collection_style',set(report['issues']['issue']))
 
 class GroupHoldTests(unittest.TestCase):
-    def test_conflicting_present_member_cannot_be_treated_as_a_missing_future_style(self):
+    def test_invalid_first_record_cannot_be_treated_as_a_missing_future_style(self):
         a='SRR-90001WHT';b='SRR-90002WHT'
-        source=[confirmed(base=a,members=[a,b]),confirmed(base=b,members=[a,b]),confirmed(base=b,members=[a,b],dc=123)]
+        source=[confirmed(base=a,members=[a,b]),confirmed(base=b,members=[a,b],dc=0),confirmed(base=b,members=[a,b],dc=123)]
         result,report=build_from_items(source,rules=rules([row(),row(base=b)]))
         self.assertTrue(result.empty)
-        self.assertIn('group_source_member_unresolved',set(report['issues']['issue']))
+        self.assertIn('invalid_client_prices',set(report['issues']['issue']))
 
 class ChangedStoneProfileTests(unittest.TestCase):
     def test_changed_known_stone_data_requires_review_before_using_old_profile(self):

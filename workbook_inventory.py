@@ -60,7 +60,16 @@ def classification_fingerprint(raw):
 
 
 def stone_fingerprint(item):
-    content={k:item.get(k,[]) for k in ['centers','sides','unrecognized_stones']}
+    # Preserve the previous reviewed fingerprint for these newly recognized
+    # source codes. Description, count and carat remain authoritative.
+    import app as core
+    content={k:deepcopy(item.get(k,[])) for k in ['centers','sides','unrecognized_stones']}
+    for k in ('centers','sides'):
+        for stone in content[k]:
+            if any(t in core.ADDITIONAL_STONE_CODES for t in core._toks(stone.get('description',''))):
+                if stone.get('color'):
+                    stone['color']=''
+                    content['unrecognized_stones'].append(dict(description=stone['description'],pcs=stone['pcs'],carat=stone['carat'],issue='unrecognized_color'))
     content['total_dia']=str(item.get('total_dia',0))
     return hashlib.sha256(json.dumps(content,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
@@ -88,6 +97,13 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
     events=[];traces=[];availability_trace=[]
     def issue(severity,kind,sku,details,**extra):
         events.append(dict(severity=severity,issue=kind,stock_number=sku,details=details,**extra))
+    # The reviewed first record wins for repeated exact stock numbers too.
+    deduplicated={}
+    for sku,entries in profiles.items():
+        if len(entries)>1:
+            issue('warning','duplicate_saved_profile_first_used',sku,'First saved inventory profile retained; '+str(len(entries)-1)+' duplicate profile(s) ignored.')
+        if entries:deduplicated[sku]=entries[:1]
+    profiles=deduplicated
     if not profiles:issue('error','saved_rules_missing','','Use the supplied client template with its hidden saved-rule sheet. No separate inventory CSV is needed.')
     for d in diagnostics or []:issue(d.get('severity','error'),d.get('issue','parse_error'),'',d.get('details',''),sheet=d.get('sheet'),source_row=d.get('source_row'))
     profiles_by_base=defaultdict(list)
@@ -102,20 +118,49 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                 raw=dict(raw,**updates)
                 issue('warning','approved_instruction_fallback',i['base'],'Using reviewed grouping for unchanged client instructions.',sheet=i.get('sheet'),source_row=i.get('source_row'))
                 break
-        i['instructions']=_canonical_instructions(raw,i['base'],rules,profiles_by_base.get(i['base'],[]))
+        # Fill only blank metadata that has an unambiguous existing
+        # classification or standalone group (never overwrite source values).
+        base_profiles=profiles_by_base.get(i['base'],[])
+        recovered={}
+        if not raw.get('style'):
+            labels={p.get('Jewelry Style','') for p in base_profiles}-{''}
+            if len(labels)==1:recovered['style']=next(iter(labels))
+        if not raw.get('collection'):
+            collections={COLLECTION_GROUPS.get(p.get('Config Field 13',''),'') for p in base_profiles}-{''}
+            if not collections:
+                collections={g for c,g in COLLECTION_GROUPS.items() if _key(c)==_key(raw.get('style'))}
+            if len(collections)==1:recovered['collection']=next(iter(collections))
+        if not raw.get('styles') and base_profiles and {_sku_base(p.get('Master Stock','')) for p in base_profiles}=={i['base']}:
+            recovered['styles']=i['base']
+        if recovered:
+            raw=dict(raw,**recovered)
+            issue('warning','missing_metadata_recovered',i['base'],'Filled blanks from unambiguous existing mapping: '+str(recovered),sheet=i.get('sheet'),source_row=i.get('source_row'))
+        i['instructions']=_canonical_instructions(raw,i['base'],rules,base_profiles)
         indexed[i['base'],i['purity']].append(i)
     selected={}
     for key,rows in indexed.items():
         preferred=[i for i in rows if i.get('combined')] or rows
         signatures={(i['dc'],i['srp'],i.get('default_color'),str(i.get('instructions'))) for i in preferred}
         if len(signatures)>1:
-            issue('error','conflicting_client_item','-'.join(key),'Different prices, defaults or instructions for this style/purity.',sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'));continue
+            issue('warning','duplicate_client_item_first_used','-'.join(key),
+                  'First source record retained; discarded competing records: '+json.dumps([{'sheet':r.get('sheet'),'row':r.get('source_row'),'DC':r['dc'],'SRP':r['srp'],'default':r.get('default_color'),'instructions':r.get('instructions')} for r in preferred[1:]],default=str),
+                  sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
         selected[key]=preferred[0]
         reviewed_stones=rules.get('approved_stone_fingerprints',{}).get(key[0],[])
         if reviewed_stones and stone_fingerprint(preferred[0]) not in reviewed_stones:
             issue('error','source_stone_data_changed',key[0]+'-'+key[1],'Source stone composition/weight changed; review the saved stone assignment before reuse.',sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
         approved=stone_fingerprint(preferred[0]) in rules.get('approved_stone_fingerprints',{}).get(key[0],[])
         approved=approved and profile_is_unique.get(key[0],False)
+        # Also resolve old cached parses; the normal workbook parser already
+        # recognizes these codes. Fingerprint checks above use the old form.
+        item=preferred[0]
+        for field in ('centers','sides'):
+            for stone in item.get(field,[]):
+                color=next((core.ADDITIONAL_STONE_CODES[t] for t in core._toks(stone.get('description','')) if t in core.ADDITIONAL_STONE_CODES),'')
+                if color and stone.get('shape'):stone['color']=color
+        item['unrecognized_stones']=[s for s in item.get('unrecognized_stones',[]) if not any(
+            s.get('description')==st.get('description') and s.get('carat')==st.get('carat') and s.get('pcs')==st.get('pcs') and st.get('shape') and st.get('color') and any(t in core.ADDITIONAL_STONE_CODES for t in core._toks(st.get('description','')))
+            for st in item.get('centers',[])+item.get('sides',[]))]
         if preferred[0].get('unrecognized_stones') and any(_sku_base(sku)==key[0] for sku in rules.get('source_stone_overrides',{})):
             issue('error','source_stone_override_unresolved',key[0]+'-'+key[1],'Approved stone refresh requires recognized source stones; source rows remain unresolved.')
         for stone in preferred[0].get('unrecognized_stones',[]):
@@ -133,7 +178,11 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                 if item.get('available_metals_present'):
                     colors=parse_colors(raw.get('available_metals',''))
                     if not colors:
-                        issue('error','missing_available_metals',base,'Fill Available Metals with the offered color names.');continue
+                        # A blank list is repaired from the existing reviewed
+                        # options or the explicitly supplied default metal.
+                        colors=tuple(dict.fromkeys(parse_color(p['Metal']) for p in profiles_by_base.get(base,[]) if p.get('Metal')))
+                        if not colors:colors=(parse_color(item.get('default_color_raw') or item.get('default_color')),)
+                        issue('warning','available_metals_from_existing',base,'Blank Available Metals filled from reviewed inventory or source default.',sheet=item.get('sheet'),source_row=item.get('source_row'))
                 else:
                     # Compatibility for old templates: approved values only, never image filenames.
                     colors=tuple(dict.fromkeys(parse_color(p['Metal']) for p in profiles_by_base.get(base,[]) if p.get('Metal')))
@@ -149,12 +198,20 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
             flag=str(raw.get('variation','')).strip().lower()
             members=[s.strip().upper() for s in re.split('[,#;\n]+',str(raw.get('styles',''))) if s.strip()]
             columns=[ALIASES.get(_key(c),_key(c)) for c in re.split('[,#;\n]+',str(raw.get('columns',''))) if c.strip()]
+            # Explicit style list and colors determine this redundant flag.
+            # Missing columns on a shared group still require a decision.
+            if _key(raw.get('columns','')) in ('','no','none','na'):columns=[]
+            if members and flag in ('','no') and (len(members)==1 or columns):
+                multiple=len(members)>1 or len(colors)>1 or any(c!='metal' for c in columns)
+                corrected='yes' if multiple else 'no'
+                if flag!=corrected:
+                    issue('warning','variation_flag_reconciled',base,'Variations flag '+repr(flag)+' corrected to '+corrected+' from listed options.',sheet=item.get('sheet'),source_row=item.get('source_row'))
+                flag=corrected
+                if 'metal' not in columns:columns.insert(0,'metal')
             missing=[name for name,val in [('COLLECTION NAME',collection),('Style Name',style),('Variation Styles',members)] if not val]
             if flag not in ('yes','no'):missing.append('Variations (Yes / No)')
             if flag=='yes' and not columns:missing.append('Variation Columns')
             if flag=='no':
-                # Karat variants are automatic; No refers to one design/color.
-                if _key(raw.get('columns','')) in ('','no','none','na'):columns=[]
                 if len(members)>1 or len(colors)>1 or any(c!='metal' for c in columns):
                     issue('error','no_with_multiple_variations',base,'No requires one style and one color; use Yes for linked styles or additional options.')
                 if 'metal' not in columns:columns.insert(0,'metal')
@@ -167,39 +224,50 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
             member_orders.setdefault(base,tuple(members))
             signature=(collection,style,flag,tuple(sorted(members)),tuple(columns))
             signatures.append(signature)
-        if len(color_sets)!=len(records) or len(set(color_sets))!=1:
-            issue('error','inconsistent_available_metals_between_purities',base,'Use the same Available Metals colors on 14K and 18K records.');continue
+        if len(color_sets)!=len(records):continue
+        if len(set(color_sets))!=1:
+            issue('warning','available_metals_reconciled',base,'Merged explicitly listed colors across karats: '+str([sorted(c) for c in color_sets]))
         if not defaults:
             issue('error','missing_default_metal',base,'Fill the existing default metal column for this style.');continue
-        colors_by_base[base]=tuple(sorted(next(iter(set(color_sets)))))
+        offered=set().union(*color_sets)
+        missing_defaults={c for _,c in defaults}-offered
+        if missing_defaults:
+            issue('warning','default_metals_added',base,'Included explicitly supplied default metal(s): '+','.join(sorted(missing_defaults)))
+        colors_by_base[base]=tuple(sorted(offered|missing_defaults))
         default_records=sorted(defaults,key=lambda p:p[0]!='14K')
         defaults_by_base[base]=default_records[0][1]
         if len({c for _,c in defaults})>1:
             issue('warning','purity_default_color_difference',base,'14K default color is used for the 14K master candidate.')
-        if len(signatures)!=len(records) or len(set(signatures))!=1:
-            if signatures:issue('error','inconsistent_instructions_between_purities',base,'Use the same five fields on 14K and 18K records.')
-            continue
-        signature=signatures[0];declared[base]=signature;groups[signature[3]].append(base)
+        if len(signatures)!=len(records):continue
+        if len(set(signatures))!=1:
+            if len({s[:2] for s in signatures})!=1:
+                issue('error','inconsistent_instructions_between_purities',base,'Collection or style differs across karats.');continue
+            issue('warning','first_group_instruction_used',base,'First source grouping instructions retained across karats.')
+        signature=signatures[0];declared[base]=signature
+    # The first source declaration owns all listed styles. A later group
+    # may keep only its unclaimed members; never duplicate a member/SKU.
+    claimed=set();group_specs=[]
+    for base,signature in declared.items():
+        proposed=member_orders[base];members=tuple(b for b in proposed if b not in claimed)
+        if not members:continue
+        removed=[b for b in proposed if b in claimed]
+        if removed:
+            issue('warning','overlapping_group_first_used',base,'Previously claimed styles skipped: '+','.join(removed))
+        claimed.update(members)
+        group_specs.append((members,base,signature[4]))
     output=[]
     source_bases={i['base'] for i in items}|{d.get('stock_number') for d in diagnostics or [] if d.get('quarantined')}
     bad_bases={b for b in source_bases if any(e['severity']=='error' and e['stock_number'] in (b,str(b)+'-14K',str(b)+'-18K') for e in events)}
-    for members,bases in groups.items():
+    for members,owner,columns in group_specs:
+        bases=[b for b in members if b in declared]
+        if not bases:continue
         unresolved=[b for b in members if b in source_bases and (b not in declared or b in bad_bases)]
         if unresolved:
             issue('error','group_source_member_unresolved',','.join(bases),'Entire group held because present source members are unresolved: '+','.join(sorted(unresolved)));continue
-        inconsistent=[b for b in members if b in declared and declared[b][3]!=members]
-        if inconsistent:
-            issue('error','conflicting_group_membership',','.join(bases),'Use the same Variation Styles list on all present group members: '+','.join(inconsistent));continue
         missing=set(members)-set(bases)
         if missing:
             issue('warning','group_members_deferred',','.join(bases),'These styles can be added later: '+','.join(sorted(missing)))
-        # Same membership list defines the product group. Labels/defaults may
-        # differ per style; only the ordered dependency list must agree.
-        definitions={declared[b][4] for b in bases}
-        if len(definitions)!=1:
-            issue('error','group_variation_columns_conflict',','.join(bases),'Use the same ordered Variation Columns within a shared group.');continue
-        columns=next(iter(definitions))
-        members=tuple(b for b in member_orders[bases[0]] if b in bases)
+        members=tuple(bases)
         records=[i for b in members for i in by_base[b]]
         collection,style=declared[members[0]][:2]
         invalid_prices=[i for i in records if any(_number(i.get(f)) is None or _number(i.get(f))<=0 for f in ['dc','srp'])]
@@ -241,6 +309,15 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             values={p.get(field,'') for p in candidates}
                             if len(values)==1:row[field]=next(iter(values))
                             else:issue('error','size_length_policy_conflict',sku,field)
+                    # Add newly recognized stones to saved comments without
+                    # changing approved center/side assignments or diamond
+                    # grades. New items already contain these in the draft.
+                    if candidates:
+                        extra=[st for st in item.get('centers',[])+item.get('sides',[])
+                               if any(t in core.ADDITIONAL_STONE_CODES for t in core._toks(st.get('description','')))]
+                        lines=core._grouped(extra)
+                        missing_lines=[line for line in lines if line.casefold() not in str(row.get('Comments','')).casefold()]
+                        if missing_lines:row['Comments']='\n'.join(filter(None,[row.get('Comments',''),'Additional Stone Details']+missing_lines))
                     # Explicit private rules can refresh an incomplete historical
                     # stone profile from the current, fully recognized source.
                     stone_rule=rules.get('source_stone_overrides',{}).get(sku)
@@ -311,6 +388,18 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         for row in group_rows:
             row['Master Stock']=master
             row['Default Metal (MASTER STOCK)']=COLOR_NAMES[master_default]+' Gold'
+        # A declared weight selector must have a scalar on every member;
+        # old inventory may have the weight in Weight but a blank CF11.
+        if 'caratweight' in columns and len({_option_key(r.get('Weight','')) for r in group_rows if r.get('Weight','')})>1:
+            for row in group_rows:
+                if not row.get('Config field 11') and row.get('Weight'):
+                    row['Config field 11']=row['Weight']
+                    issue('warning','declared_carat_weight_filled',row['Stock Number'],'Filled blank CF11 from existing generated Weight.')
+        # Metal is a source-defined selector whenever multiple offered
+        # metals/karats exist. No other undeclared dimension is invented.
+        if 'metal' not in columns and len({r['Metal'] for r in group_rows})>1:
+            columns=('metal',)+tuple(columns)
+            issue('warning','metal_selector_added',master,'Multiple generated metal options require the Metal selector.')
         # Ordered columns define parent-to-child option dependencies.
         parents=[]
         # The hierarchy orders applicable selectors; a scalar constant is a
@@ -338,8 +427,44 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                 row[available]='#'.join(sorted(values,key=sort))
             parents.append(field)
         for name,(field,available) in DIMENSIONS.items():
-            if field and name not in columns and len({_option_key(r.get(field,'')) for r in group_rows if r.get(field,'')})>1:
-                issue('error','undeclared_variation_attribute',master,'Add '+name+' to Variation Columns or correct grouping.')
+            if not field or name in columns or len({_option_key(r.get(field,'')) for r in group_rows if r.get(field,'')})<=1:continue
+            # A varying scalar detail is not automatically a selector.
+            # It is a real issue only if the same design has conflicting
+            # nonblank values, or the declared selections cannot distinguish
+            # the rows with different values.
+            by_selection=defaultdict(set);by_design=defaultdict(set)
+            for row in group_rows:
+                value=_option_key(row.get(field,''))
+                if not value:continue
+                by_selection[tuple(_option_key(row.get(p,'')) for p in parents)].add(value)
+                by_design[_sku_base(row['Stock Number'])].add(value)
+            conflict=any(len(values)>1 for values in list(by_selection.values())+list(by_design.values()))
+            issue('error' if conflict else 'warning',
+                  'undeclared_variation_attribute' if conflict else 'nonselector_detail_varies',
+                  master,('Add '+name+' to Variation Columns or correct grouping. Conflicting values: ' if conflict else name+' varies only between distinguishable products; retain as detail. Values: ')+json.dumps({r['Stock Number']:str(r.get(field,'')) for r in group_rows},sort_keys=True))
+        # Distinct styles can share a selectable tuple; unlike repeated
+        # SKU records, these are not safe to drop. Report them for review.
+        selection_rows=defaultdict(list)
+        for row in group_rows:
+            selection_rows[tuple(_option_key(row.get(p,'')) for p in parents)].append(row)
+        collisions=[]
+        for key,rows in selection_rows.items():
+            if len({_sku_base(r['Stock Number']) for r in rows})<2:continue
+            # A declared size/length selector can distinguish the designs
+            # only if their approved options do not overlap.
+            for index,a in enumerate(rows):
+                for b in rows[index+1:]:
+                    if _sku_base(a['Stock Number'])==_sku_base(b['Stock Number']):continue
+                    separated=False
+                    for dim in ('ringsize','length'):
+                        if dim not in active_columns:continue
+                        opt= DIMENSIONS[dim][1]
+                        pa={_option_key(x) for x in str(a.get(opt,'')).split('#') if x}
+                        pb={_option_key(x) for x in str(b.get(opt,'')).split('#') if x}
+                        if pa and pb and not pa&pb:separated=True
+                    if not separated:collisions.append({'selection':dict(zip(parents,key)),'styles':[a['Stock Number'],b['Stock Number']]})
+        if collisions:
+            issue('warning','duplicate_variation_selection',master,'Distinct styles share selectable options; confirm grouping or distinguishing selector. '+json.dumps(collisions))
         for name,(field,available) in DIMENSIONS.items():
             option_groups={}
             for row in group_rows:

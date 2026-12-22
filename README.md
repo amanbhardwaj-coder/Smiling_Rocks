@@ -92,3 +92,38 @@ Use the current client master **with its hidden `_VDB_Rules` sheet intact**. Alt
 - A source member present with unresolved conflicts is not a missing future style: its whole related group is held rather than reassigned to another master.
 
 Tests: `python -m unittest discover -s tests -q`.
+
+### Deterministic client master resolution
+
+For confirmation-workbook uploads, an explicitly combined 14K–18K source still
+takes priority. Within the preferred source records, retain the first record for
+each style/purity, including its DC and SRP. Retain the first saved profile for
+repeated exact SKUs. Audit the discarded duplicate records; do not average prices.
+
+Process Variation Styles lists in first source occurrence order. A previously
+claimed style is skipped in later groups, so it can belong to only one master.
+A later group can still generate its unclaimed members. The first usable
+14K variant in the surviving ordered list and its default color is master.
+
+Reconcile Available Metals across purities by merging the explicitly listed
+colors and source defaults. Blank lists use reviewed options when present,
+otherwise the supplied default. Existing explicit colors remain authoritative;
+never infer colors from an image filename. Reconcile redundant Yes/No flags from
+explicit linked styles and colors when possible. Missing metadata may use an
+unambiguous existing mapping; ambiguous classification and non-metal selector
+differences are still reported as review issues. Options are recomputed from
+final generated group members. Metal is included when generated metal options
+differ; other fields require applicable variation declarations.
+
+Additional stone aliases are recognized by the workbook parser. Existing
+reviewed center/side assignments are preserved, and newly recognized stones are
+included in Comments. Unrecognized aliases still require review. No Silver or
+finding stock numbers are invented. The existing saved rules remain compatible
+with these changes.
+
+If Carat Weight is declared and group weights differ, fill missing CF11 from
+the generated Weight. A non-selector's varying values are not blocking merely
+because the values vary: keep them as details if the declared selectors
+distinguish the styles. Conflicting nonblank values within one design remain
+review errors. Distinct styles sharing the same selection combination are
+audited without deleting either SKU.

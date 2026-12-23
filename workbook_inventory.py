@@ -43,6 +43,19 @@ def _normal_center_weight(value):
     n=_number(value)
     return format(n.normalize(),'f') if n is not None and n != 0 else '' if n == 0 else str(value or '').strip()
 
+TAXONOMY_FIELDS=('Jewelry Style','Config Field 13','Config Field 14','Tags')
+
+def _canonical_taxonomy(value):
+    aliases={'fashionbridal':'Fashion Bridals','temtationofeve':'Temptation Of Eve'}
+    return aliases.get(_key(value),value)
+
+def _normalize_profile_taxonomy(row):
+    for field in TAXONOMY_FIELDS:
+        value=row.get(field,'')
+        row[field]=','.join(_canonical_taxonomy(v.strip()) for v in value.split(',')) if field=='Tags' else _canonical_taxonomy(value)
+    for field in ('Short Title','Description'):
+        row[field]=re.sub(r'\bTEMTATION OF EVE\b','Temptation Of Eve',row.get(field,'') or '',flags=re.I)
+
 def _group_name(value):
     k=_key(value)
     return {'essential':'Essentials','essentials':'Essentials','bridal':'Bridals','bridals':'Bridals',
@@ -103,10 +116,25 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         events.append(dict(severity=severity,issue=kind,stock_number=sku,details=details,**extra))
     # The reviewed first record wins for repeated exact stock numbers too.
     deduplicated={}
+    barcode_owners=defaultdict(set)
+    for sku,entries in profiles.items():
+        for entry in entries:
+            for value in str(entry.get('barcode No','') or '').split('#'):
+                if re.fullmatch(r'[0-9]+',value.strip()):barcode_owners[value.strip()].add(sku)
     for sku,entries in profiles.items():
         if len(entries)>1:
             issue('warning','duplicate_saved_profile_first_used',sku,'First saved inventory profile retained; '+str(len(entries)-1)+' duplicate profile(s) ignored.')
-        if entries:deduplicated[sku]=entries[:1]
+        if entries:
+            first=dict(entries[0])
+            if not str(first.get('barcode No','') or '').strip():
+                choices={tuple(sorted({v.strip() for v in str(entry.get('barcode No','') or '').split('#') if v.strip()})) for entry in entries[1:]}
+                choices.discard(())
+                if len(choices)==1:
+                    values=next(iter(choices))
+                    if all(re.fullmatch(r'[0-9]+',v) and barcode_owners[v]=={sku} for v in values):
+                        first['barcode No']=' # '.join(values)
+                        issue('warning','duplicate_saved_barcode_recovered',sku,'Recovered an unambiguous, unique exact-SKU barcode from a duplicate profile.')
+            deduplicated[sku]=[first]
     profiles=deduplicated
     if not profiles:issue('error','saved_rules_missing','','Use the supplied client template with its hidden saved-rule sheet. No separate inventory CSV is needed.')
     for d in diagnostics or []:issue(d.get('severity','error'),d.get('issue','parse_error'),'',d.get('details',''),sheet=d.get('sheet'),source_row=d.get('source_row'))
@@ -371,9 +399,27 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                         row['Short Title']=re.sub(r'\s+',' ',f"{row.get('Config Field 13','')} {row.get('Jewelry Style','')} {row.get('Weight','')}CT {row['Metal']} {row.get('Jewelry Sub-Category','')}").strip()
                         row['Description']=row['Short Title']
                     row['Center Carat Weight']=_normal_center_weight(row.get('Center Carat Weight',''))
+                    _normalize_profile_taxonomy(row)
+                    for fld in ('Config field 11','Center Carat Weight'):
+                        value=str(row.get(fld,'') or '').strip()
+                        if '#' not in value:continue
+                        weight=_number(row.get('Weight','')) if fld=='Config field 11' else None
+                        matches=[v.strip() for v in value.split('#') if weight is not None and _number(v)==weight]
+                        if matches:
+                            row[fld]=matches[0]
+                            issue('warning','scalar_carat_recovered',sku,'Replaced malformed scalar '+fld+' using its matching verified Weight.')
+                        else:issue('error','invalid_scalar_carat',sku,fld+' must be a scalar, not '+value+'.')
                     for field in ['Config Field 13','Jewelry Style','Config Field 14','Tags']:
                         if not row.get(field):issue('error','missing_classification',sku,field)
                     group_rows.append(row)
+        taxonomy_by_style=defaultdict(set)
+        for row in group_rows:
+            taxonomy_by_style[_sku_base(row['Stock Number'])].add(tuple(
+                tuple(sorted(v.strip().casefold() for v in str(row.get(f,'')).split(',') if v.strip())) if f=='Tags'
+                else str(row.get(f,'')).strip().casefold() for f in TAXONOMY_FIELDS))
+        for base,variants in taxonomy_by_style.items():
+            if len(variants)>1:
+                issue('error','inconsistent_style_taxonomy',base,'Metal variants of one design have conflicting collection/style/tag mappings; review the saved profile.')
         if any(e['severity']=='error' for e in events[group_error_start:]):
             issue('error','group_mapping_unresolved',','.join(members),'Entire group held until its mapping/source errors are resolved.');continue
         # Any listed style can be the parent. Pick the first listed style

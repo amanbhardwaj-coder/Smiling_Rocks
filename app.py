@@ -154,7 +154,7 @@ MAIN_COLLECTIONS = ('Essentials', 'Bridals', 'Haute Couture', 'Fashion Collectio
 def _category_key(value):
     key = re.sub(r'[^a-z0-9]+', '', _txt(value).lower())
     return {'essentials': 'essential', 'fashionbridal': 'fashionbridals',
-            'mens': 'men', 'men': 'men', 'stairynight': 'thestarrynight'}.get(key, key)
+            'mens': 'men', 'men': 'men', 'stairynight': 'thestarrynight', 'temtationofeve': 'temptationofeve'}.get(key, key)
 
 
 def _classification_tags(group, collection, style, cf14):
@@ -189,6 +189,8 @@ def resolve_classification(item, selection=DEFAULT_COLLECTION):
     remark = _txt(item.get('remark', ''))
     remark_key = _category_key(remark)
     explicit_style = _txt(item.get('source_style', ''))
+    if _category_key(remark)=='temptationofeve':remark='Temptation Of Eve'
+    if _category_key(explicit_style)=='temptationofeve':explicit_style='Temptation Of Eve'
     style_key = _category_key(explicit_style or remark)
     # Preserve established legacy remark aliases such as SOLITAIRE STUDS.
     legacy = REMARK_MAP.get(re.sub(r'\s+', ' ', remark.upper()).strip())

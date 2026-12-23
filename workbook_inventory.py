@@ -399,6 +399,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                         row['Short Title']=re.sub(r'\s+',' ',f"{row.get('Config Field 13','')} {row.get('Jewelry Style','')} {row.get('Weight','')}CT {row['Metal']} {row.get('Jewelry Sub-Category','')}").strip()
                         row['Description']=row['Short Title']
                     row['Center Carat Weight']=_normal_center_weight(row.get('Center Carat Weight',''))
+                    if _number(row.get('Side Carat Weight',''))==0:row['Side Carat Weight']=''
                     _normalize_profile_taxonomy(row)
                     for fld in ('Config field 11','Center Carat Weight'):
                         value=str(row.get(fld,'') or '').strip()
@@ -457,6 +458,30 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         if 'metal' not in columns and len({r['Metal'] for r in group_rows})>1:
             columns=('metal',)+tuple(columns)
             issue('warning','metal_selector_added',master,'Multiple generated metal options require the Metal selector.')
+        # Only one carat selector should be exposed. Prefer center weight
+        # when every child has a value and it determines the other weight
+        # within the earlier metal/shape/color context. Otherwise use total
+        # weight if it can represent the complete group without losing choices.
+        carat_dims=('centercaratweight','caratweight')
+        if all(name in columns and len({_option_key(r.get(DIMENSIONS[name][0],'')) for r in group_rows if str(r.get(DIMENSIONS[name][0],'')).strip()})>1 for name in carat_dims):
+            context=[DIMENSIONS[n][0] for n in columns if n in ('metal','shape','stonecolor')]
+            def can_select(name,other):
+                field,other_field=DIMENSIONS[name][0],DIMENSIONS[other][0]
+                dependent=defaultdict(set)
+                for row in group_rows:
+                    value=_option_key(row.get(field,''))
+                    if not value:return False
+                    key=tuple(_option_key(row.get(f,'')) for f in context)+(value,)
+                    # Missing details do not create independent stone choices.
+                    other_value=_option_key(row.get(other_field,''))
+                    if other_value:dependent[key].add(other_value)
+                return all(len(values)<=1 for values in dependent.values())
+            if can_select(*carat_dims):excluded='caratweight'
+            elif can_select(*reversed(carat_dims)):excluded='centercaratweight'
+            else:
+                issue('error','independent_carat_selectors',master,'Neither carat field alone can distinguish every variant. Confirm a single selectable carat field or separate the group.')
+                continue
+            columns=tuple(n for n in columns if n!=excluded)
         # Ordered columns define parent-to-child option dependencies.
         parents=[]
         # The hierarchy orders applicable selectors; a scalar constant is a
@@ -481,7 +506,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                 values=list(unique.values())
                 def sort(v):
                     n=_number(v);return (0,n) if n is not None else (1,v.casefold())
-                row[available]='#'.join(sorted(values,key=sort))
+                row[available]='#'.join(sorted(values,key=sort)) if len(values)>1 else ''
             parents.append(field)
         for name,(field,available) in DIMENSIONS.items():
             if not field or name in columns or len({_option_key(r.get(field,'')) for r in group_rows if r.get(field,'')})<=1:continue
@@ -522,6 +547,10 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     if not separated:collisions.append({'selection':dict(zip(parents,key)),'styles':[a['Stock Number'],b['Stock Number']]})
         if collisions:
             issue('warning','duplicate_variation_selection',master,'Distinct styles share selectable options; confirm grouping or distinguishing selector. '+json.dumps(collisions))
+        for row in group_rows:
+            for name in ('ringsize','length'):
+                available=DIMENSIONS[name][1]
+                if len({_option_key(v) for v in str(row.get(available,'')).split('#') if v.strip()})<=1:row[available]=''
         for name,(field,available) in DIMENSIONS.items():
             option_groups={}
             for row in group_rows:

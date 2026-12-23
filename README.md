@@ -131,3 +131,7 @@ audited without deleting either SKU.
 ## Karat-specific metal options (2026-12-23)
 
 Each explicit Available Metals cell applies only to its own karat. Include the actual default for that karat; never infer metal from stone color or copy color lists across karats. WY/WR are single two-tone colors. The per-group available lists are recalculated from actual variants, conditioned on earlier declared selectors; constant detail fields are not made selectable. Center Carat Weight and its choices are normalized without forced decimal padding. Existing other weight and price formats remain unchanged.
+
+### Display selectors
+
+Zero side carat weight is exported as blank. In confirmation-workbook conversion, when both carat selectors are declared and vary, prefer Center Carat Weight if complete and sufficient to distinguish children in the metal/shape/color context; otherwise use Config field 11 when complete and sufficient. If neither alone can represent the group, hold it for review. Both scalar details are preserved; only one availability field can be active. For all available-option fields, hide single-option lists (including conditional child lists).

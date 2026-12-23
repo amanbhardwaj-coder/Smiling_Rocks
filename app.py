@@ -730,13 +730,13 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
                     'Description':             '',
                     'Metal':                   metal,
                     **imgcols,
-                    'Available Metals':        avail,
+                    'Available Metals':        avail if '#' in avail else '',
                     # 29-May convention: Total Price = DC (wholesale), Config Field 17 = SRP (retail)
                     'Total Price':             _fmt(it['dc']),
                     'Config Field 17':         _fmt(it['srp']),
                     'Weight':                  wt,
                     'Center Carat Weight':     _fmt(cen_ct),
-                    'Available Center Carat Weight': _fmt(cen_ct),
+                    'Available Center Carat Weight': '',
                     'Center Color':            CEN_COLOR if cen_ct > 0 else '',
                     'Center Clarity':          CEN_CLARITY if cen_ct > 0 else '',
                     'Shape':                   shape,            # always populated; default Round

@@ -130,7 +130,7 @@ audited without deleting either SKU.
 
 ## Karat-specific metal options (2026-12-23)
 
-Each explicit Available Metals cell applies only to its own karat. Include the actual default for that karat; never infer metal from stone color or copy color lists across karats. WY/WR are single two-tone colors. The per-group available lists are recalculated from actual variants, conditioned on earlier declared selectors; constant detail fields are not made selectable. Center Carat Weight and its choices are normalized without forced decimal padding. Existing other weight and price formats remain unchanged.
+Each explicit Available Metals cell applies only to its own karat. Include the actual default for that karat; never infer metal from stone color or copy color lists across karats. WY/WR are single two-tone colors. The per-group available lists are recalculated from actual variants, conditioned on earlier declared selectors; constant detail fields are not made selectable. Center Carat Weight stays normalized without forced decimal padding. In Available Center Carat Weight, whole-number options use one decimal digit (2.0), and fractional values retain their precision (2.16, 0.168). Other weight and price formats remain unchanged.
 
 ### Display selectors
 

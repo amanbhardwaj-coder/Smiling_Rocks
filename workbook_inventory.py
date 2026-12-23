@@ -506,7 +506,12 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                 values=list(unique.values())
                 def sort(v):
                     n=_number(v);return (0,n) if n is not None else (1,v.casefold())
-                row[available]='#'.join(sorted(values,key=sort)) if len(values)>1 else ''
+                values=sorted(values,key=sort)
+                if name=='centercaratweight':
+                    # Selectable whole carats must have one decimal digit;
+                    # preserve the scalar value and any fractional precision.
+                    values=[format(n,'.1f') if (n:=_number(v)) is not None and n==n.to_integral_value() else v for v in values]
+                row[available]='#'.join(values) if len(values)>1 else ''
             parents.append(field)
         for name,(field,available) in DIMENSIONS.items():
             if not field or name in columns or len({_option_key(r.get(field,'')) for r in group_rows if r.get(field,'')})<=1:continue

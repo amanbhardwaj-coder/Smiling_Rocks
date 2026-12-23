@@ -34,9 +34,16 @@ class ExclusiveCaratSelectors(unittest.TestCase):
     def test_center_preferred_when_complete_and_distinct(self):
         d,report=self.build([('2','2.00'),('3','3.00')])
         self.assertTrue(report['summary']['publish_ready'])
-        self.assertEqual(set(d[CENTER]),{'2#3'})
+        self.assertEqual(set(d[CENTER]),{'2.0#3.0'})
         self.assertEqual(set(d[TOTAL]),{''})
         self.assertEqual(set(d['Config field 11']),{'2.00','3.00'})
+
+    def test_available_center_preserves_fractional_precision(self):
+        d,report=self.build([("3.00","3.00"),("2.160","2.16"),("0.168","0.168"),("2","2")])
+        self.assertTrue(report["summary"]["publish_ready"])
+        self.assertEqual(set(d[CENTER]),{"0.168#2.0#2.16#3.0"})
+        self.assertEqual(set(d["Center Carat Weight"]),{"0.168","2","2.16","3"})
+        self.assertEqual(set(d[TOTAL]),{""})
 
     def test_total_preferred_when_center_missing(self):
         d,report=self.build([('','0.5'),('1','1'),('2','2')])
@@ -48,7 +55,7 @@ class ExclusiveCaratSelectors(unittest.TestCase):
         d,report=self.build([('2','2'),('3','3')],metals=[['W','Y'],['Y']])
         self.assertTrue(report['summary']['publish_ready'])
         self.assertEqual(set(d.loc[d['Metal']=='14K White Gold',CENTER]),{''})
-        self.assertEqual(set(d.loc[d['Metal']=='14K Yellow Gold',CENTER]),{'2#3'})
+        self.assertEqual(set(d.loc[d['Metal']=='14K Yellow Gold',CENTER]),{'2.0#3.0'})
 
     def test_independent_weights_are_not_silently_hidden(self):
         d,report=self.build([('1','2'),('1','3'),('2','2')])

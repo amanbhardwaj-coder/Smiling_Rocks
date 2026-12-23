@@ -384,7 +384,7 @@ def _metal_color(value):
     for word, code in [('WHITE','W'),('YELLOW','Y'),('ROSE','R'),('WG','W'),('YG','Y'),('RG','R')]:
         compact = compact.replace(word, code)
     if re.fullmatch(r'[WYR]{1,3}', compact) and len(set(compact)) == len(compact):
-        return compact
+        return ''.join(c for c in 'WYR' if c in compact)
     raise ValueError(f"Unrecognized DEFAULT METAL COLOR {value!r}; specify colors (e.g. WY for two tone).")
 
 
@@ -734,7 +734,7 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
                     'Config Field 17':         _fmt(it['srp']),
                     'Weight':                  wt,
                     'Center Carat Weight':     _fmt(cen_ct),
-                    'Available Center Carat Weight': _fmt2(cen_ct),
+                    'Available Center Carat Weight': _fmt(cen_ct),
                     'Center Color':            CEN_COLOR if cen_ct > 0 else '',
                     'Center Clarity':          CEN_CLARITY if cen_ct > 0 else '',
                     'Shape':                   shape,            # always populated; default Round

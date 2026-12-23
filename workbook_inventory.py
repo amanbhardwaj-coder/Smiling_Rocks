@@ -39,6 +39,10 @@ def _option_key(value):
     n=_number(value)
     return format(n.normalize(),'f') if n is not None else str(value or '').strip().casefold()
 
+def _normal_center_weight(value):
+    n=_number(value)
+    return format(n.normalize(),'f') if n is not None and n != 0 else '' if n == 0 else str(value or '').strip()
+
 def _group_name(value):
     k=_key(value)
     return {'essential':'Essentials','essentials':'Essentials','bridal':'Bridals','bridals':'Bridals',
@@ -169,7 +173,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                   sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
     by_base=defaultdict(list)
     for (base,purity),item in selected.items():by_base[base].append(item)
-    groups=defaultdict(list);declared={};member_orders={};colors_by_base={};defaults_by_base={}
+    groups=defaultdict(list);declared={};member_orders={};colors_by_purity={};defaults_by_base={};defaults_by_purity={}
     for base,records in by_base.items():
         signatures=[]; color_sets=[];defaults=[]
         for item in records:
@@ -180,15 +184,21 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     if not colors:
                         # A blank list is repaired from the existing reviewed
                         # options or the explicitly supplied default metal.
-                        colors=tuple(dict.fromkeys(parse_color(p['Metal']) for p in profiles_by_base.get(base,[]) if p.get('Metal')))
+                        colors=tuple(dict.fromkeys(parse_color(p['Metal']) for p in profiles_by_base.get(base,[]) if p.get('Metal') and f"-{item['purity']}" in p.get('Stock Number','')))
                         if not colors:colors=(parse_color(item.get('default_color_raw') or item.get('default_color')),)
                         issue('warning','available_metals_from_existing',base,'Blank Available Metals filled from reviewed inventory or source default.',sheet=item.get('sheet'),source_row=item.get('source_row'))
                 else:
                     # Compatibility for old templates: approved values only, never image filenames.
-                    colors=tuple(dict.fromkeys(parse_color(p['Metal']) for p in profiles_by_base.get(base,[]) if p.get('Metal')))
+                    colors=tuple(dict.fromkeys(parse_color(p['Metal']) for p in profiles_by_base.get(base,[]) if p.get('Metal') and f"-{item['purity']}" in p.get('Stock Number','')))
                     if not colors:colors=(parse_color(item.get('default_color_raw') or item.get('default_color')), )
+                default=parse_color(item.get('default_color_raw') or item.get('default_color'))
+                if item.get('default_color_raw'):defaults.append((item['purity'],default))
+                if default not in colors:
+                    issue('warning','default_metals_added',base,'Included source default '+default+' for '+item['purity']+' only.')
+                colors=tuple(dict.fromkeys((*colors,default)))
                 color_sets.append(frozenset(colors))
-                if item.get('default_color_raw'):defaults.append((item['purity'],parse_color(item['default_color_raw'])))
+                colors_by_purity[base,item['purity']]=tuple(sorted(colors))
+                defaults_by_purity[base,item['purity']]=default
             except ValueError as error:
                 issue('error','invalid_metal_color',base,str(error));continue
             collection=str(raw.get('collection','')).strip();style=str(raw.get('style','')).strip()
@@ -226,14 +236,9 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
             signatures.append(signature)
         if len(color_sets)!=len(records):continue
         if len(set(color_sets))!=1:
-            issue('warning','available_metals_reconciled',base,'Merged explicitly listed colors across karats: '+str([sorted(c) for c in color_sets]))
+            issue('warning','available_metals_reconciled',base,'Kept explicitly listed colors separate by karat: '+str([sorted(c) for c in color_sets]))
         if not defaults:
             issue('error','missing_default_metal',base,'Fill the existing default metal column for this style.');continue
-        offered=set().union(*color_sets)
-        missing_defaults={c for _,c in defaults}-offered
-        if missing_defaults:
-            issue('warning','default_metals_added',base,'Included explicitly supplied default metal(s): '+','.join(sorted(missing_defaults)))
-        colors_by_base[base]=tuple(sorted(offered|missing_defaults))
         default_records=sorted(defaults,key=lambda p:p[0]!='14K')
         defaults_by_base[base]=default_records[0][1]
         if len({c for _,c in defaults})>1:
@@ -278,14 +283,9 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         group_rows=[]
         for base in members:
             collection,style=declared[base][:2]
-            default=defaults_by_base[base]
-            colors=colors_by_base[base]
-            purities={i['purity'] for i in by_base[base]}
-            if any(i.get('available_metals_present') for i in by_base[base]) and declared[base][2]=='yes' and purities!={'14K','18K'}:
-                issue('error','missing_karat_prices',base,'Both 14K and 18K prices are required; absent prices are not invented.')
-            if default not in colors:
-                issue('error','default_color_not_available',base,'The existing default color is not listed in Available Metals.')
             for item in sorted(by_base[base],key=lambda x:x['purity']):
+                colors=colors_by_purity[base,item['purity']]
+                default=defaults_by_purity[base,item['purity']]
                 draft_item=dict(item,variation='NO')
                 draft,_=core.convert_items([draft_item],image_map,collection='Auto')
                 fallback=draft.iloc[0].to_dict()
@@ -370,6 +370,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                         if 'caratweight' in columns and not row.get('Config field 11'):row['Config field 11']=row.get('Weight','')
                         row['Short Title']=re.sub(r'\s+',' ',f"{row.get('Config Field 13','')} {row.get('Jewelry Style','')} {row.get('Weight','')}CT {row['Metal']} {row.get('Jewelry Sub-Category','')}").strip()
                         row['Description']=row['Short Title']
+                    row['Center Carat Weight']=_normal_center_weight(row.get('Center Carat Weight',''))
                     for field in ['Config Field 13','Jewelry Style','Config Field 14','Tags']:
                         if not row.get(field):issue('error','missing_classification',sku,field)
                     group_rows.append(row)
@@ -385,7 +386,16 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                 master,master_style,master_default=candidate,base,defaults_by_base[base]
                 break
         if not master:
-            issue('error','no_14k_default_master',','.join(members),'No listed style has a generated 14K variant in its default color.');continue
+            for base in members:
+                for purity in ('18K',):
+                    color=defaults_by_purity.get((base,purity))
+                    candidate=f"{base}-{purity}{color}"
+                    if candidate in generated_skus:
+                        master,master_style,master_default=candidate,base,color
+                        break
+                if master:break
+        if not master:
+            issue('error','no_default_master',','.join(members),'No generated variant matches its source default.');continue
         for row in group_rows:
             row['Master Stock']=master
             row['Default Metal (MASTER STOCK)']=COLOR_NAMES[master_default]+' Gold'
@@ -476,7 +486,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                                                options=value,rows=count,declared_order=','.join(active_columns)))
         traces.append(dict(master_stock=master,variation_styles=','.join(members),collection=collection,style=style,
                            variation_columns=','.join(active_columns),master_style=master_style,default_color=master_default,variants=len(group_rows),
-                           rule='First listed style having an available 14K variant in its own default metal color.'))
+                           rule='First listed style with its source default in 14K, or 18K if no 14K exists.'))
         output.extend(group_rows)
     columns=list(core.COLUMNS)+['Default Metal (MASTER STOCK)','Best Selling Items ']
     df=pd.DataFrame(output).reindex(columns=columns).fillna('')

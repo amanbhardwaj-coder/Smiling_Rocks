@@ -24,11 +24,11 @@ class ClientResolutionTests(unittest.TestCase):
         masters=result.set_index('Stock Number')['Master Stock'].to_dict()
         self.assertEqual(masters,{a+'-14KW':a+'-14KW',b+'-14KW':a+'-14KW',c+'-14KW':c+'-14KW'})
         self.assertTrue(report['summary']['publish_ready'])
-    def test_metal_lists_union_and_default(self):
+    def test_metal_lists_per_karat_and_default(self):
         make=test_workbook_inventory.ClientColorTests().explicit
         source=[make('White',color='Y'),make('Rose',purity='18K',color='Y')]
         result,report=build_from_items(source,rules=rules([row(color='Y')]))
-        self.assertEqual(len(result),6)
+        self.assertEqual(set(result["Stock Number"]),{"SRR-90001WHT-14KW","SRR-90001WHT-14KY","SRR-90001WHT-18KR","SRR-90001WHT-18KY"})
         self.assertEqual(set(result['Master Stock']),{'SRR-90001WHT-14KY'})
         self.assertTrue(report['summary']['publish_ready'])
 

@@ -15,13 +15,13 @@ Upload the client XLSX or XLSX ZIP and the image filename CSV. No reference inve
 
 The confirmation columns are detected by header names, including staggered header rows. Values may appear anywhere within their numbered product block; conflicting values are reported, and nothing carries into the next product. All present member styles must contain the same Variation Styles membership and ordered Variation Columns. Each style may have its own default metal color. Prices come from the uploaded DC/SRP columns; combined 14K-18K pricing takes priority.
 
-The tool creates both 14K and 18K variants for each explicitly listed color, using uploaded prices for each karat. Two-tone names such as White Yellow represent a single color option. Image filenames do not determine available colors. Both karat prices must be supplied. Old templates without Available Metals use approved saved metal names as a compatibility fallback.
+The tool creates variants only for the colors and karats explicitly available on each source sheet, using that sheet’s prices. Two-tone names such as White Yellow represent a single color option. Image filenames do not determine available colors. An absent karat is not created. Old templates without Available Metals use approved saved metal names as a compatibility fallback.
 
-The tool creates one master per Variation Styles group. It selects the first listed eligible style and its 14K variant matching that style’s existing default metal color. Different defaults across member styles are allowed. Missing group members are reported for later addition; conflicting membership among present styles is an error. Available options are derived from actual generated variants in the order specified by Variation Columns (parent to child).
+The tool creates one master per Variation Styles group. It selects the first listed eligible style and its 14K variant matching that style’s existing default metal color (18K default fallback only when no 14K exists). Different defaults across member styles are allowed. Missing group members are reported for later addition; conflicting membership among present styles is an error. Available options are derived from actual generated variants in the order specified by Variation Columns (parent to child).
 
-Supported names include Metal, Shape, Carat Weight, Center Carat Weight, Stone Color, Ring Size and Length. Metal includes karat and color. A No instruction means one standalone style and one color. Both 14K and 18K are still created from uploaded prices, and Variation Columns may be blank or NO. Metal availability is generated automatically. Existing size/length policies and curated stone/taxonomy conventions are stored privately in the client template's hidden _VDB_Rules worksheet, without prices or image URLs. The repository contains only a loader, never the private inventory catalogue. Keep that hidden sheet when editing the supplied template. An optional server-only SMILING_ROCKS_RULES_FILE setting can point to a private rule file. Exact-color images come from the supplied CSV, including WY/WR/YR codes with or without numeric suffixes.
+Supported names include Metal, Shape, Carat Weight, Center Carat Weight, Stone Color, Ring Size and Length. Metal includes karat and color. A No instruction means one standalone style and one color. Both 14K and 18K are created only when supplied, and Variation Columns may be blank or NO. Metal availability is generated automatically. Existing size/length policies and curated stone/taxonomy conventions are stored privately in the client template's hidden _VDB_Rules worksheet, without prices or image URLs. The repository contains only a loader, never the private inventory catalogue. Keep that hidden sheet when editing the supplied template. An optional server-only SMILING_ROCKS_RULES_FILE setting can point to a private rule file. Exact-color images come from the supplied CSV, including WY/WR/YR codes with or without numeric suffixes.
 
-Saved catalogue rules retain known classification, stone assignments, titles, barcodes and sizing policies. The client workbook overrides grouping and always supplies prices. New or conflicting metadata, missing color lists, missing karat prices or missing size policies generate actionable review reports. Missing images remain blank with a warning. The tool does not silently invent missing instructions. New designs without explicit center markers may need center/side review.
+Saved catalogue rules retain known classification, stone assignments, titles, barcodes and sizing policies. The client workbook overrides grouping and always supplies prices. New or conflicting metadata, missing color lists, invalid prices or missing size policies generate actionable review reports. Missing images remain blank with a warning. The tool does not silently invent missing instructions. New designs without explicit center markers may need center/side review.
 
 The legacy reference CSV input remains optional for old workbooks without the five columns.
 
@@ -52,7 +52,7 @@ Full-inventory mode audits every named reference column for every master group. 
 - `master_validation_issues.csv`: structural, numeric, image, title/carat, stone, barcode and option-policy checks.
 - `column_rules.csv`: source/generation rules for every business column.
 
-Available Metals, Config field 11, Center Carat Weight, Shape and Config Field 6 are derived from actual master members. If the reference proves that a list depends on another selected field, that dependency is used. An unexplained or ambiguous rule blocks readiness instead of being replaced by a guessed global list. Numeric lists are deduplicated and sorted in ascending order when repaired; equivalent formats such as `1.0`/`1.00` compare numerically.
+Available Metals, Config field 11, Center Carat Weight, Shape and Config Field 6 are derived from actual master members. If the reference proves that a list depends on another selected field, that dependency is used. An unexplained or ambiguous rule blocks readiness instead of being replaced by a guessed global list. Center Carat Weight and its available options use normal numeric text without trailing zeros. Numeric lists are deduplicated and sorted in ascending order when repaired; equivalent formats such as `1.0`/`1.00` compare numerically.
 
 Available Ring Size and Available Config Field 7 are validated as explicit policies because the file contains no corresponding scalar size/length variation columns. Their full ranges cannot be inferred from one quoted sample size. The tool preserves these lists, reports invalid increments/order, and requests an approved policy rather than inventing sizes or lengths.
 
@@ -104,11 +104,10 @@ repeated exact SKUs. Audit the discarded duplicate records; do not average price
 Process Variation Styles lists in first source occurrence order. A previously
 claimed style is skipped in later groups, so it can belong to only one master.
 A later group can still generate its unclaimed members. The first usable
-14K variant in the surviving ordered list and its default color is master.
+14K variant in the surviving ordered list and its default color is master; use the first available 18K default only for an 18K-only group.
 
-Reconcile Available Metals across purities by merging the explicitly listed
-colors and source defaults. Blank lists use reviewed options when present,
-otherwise the supplied default. Existing explicit colors remain authoritative;
+Use Available Metals independently for each purity, including its own source default.
+Blank lists use reviewed options of that purity when present, otherwise the supplied default. Existing explicit colors remain authoritative;
 never infer colors from an image filename. Reconcile redundant Yes/No flags from
 explicit linked styles and colors when possible. Missing metadata may use an
 unambiguous existing mapping; ambiguous classification and non-metal selector
@@ -128,3 +127,7 @@ because the values vary: keep them as details if the declared selectors
 distinguish the styles. Conflicting nonblank values within one design remain
 review errors. Distinct styles sharing the same selection combination are
 audited without deleting either SKU.
+
+## Karat-specific metal options (2026-12-23)
+
+Each explicit Available Metals cell applies only to its own karat. Include the actual default for that karat; never infer metal from stone color or copy color lists across karats. WY/WR are single two-tone colors. The per-group available lists are recalculated from actual variants, conditioned on earlier declared selectors; constant detail fields are not made selectable. Center Carat Weight and its choices are normalized without forced decimal padding. Existing other weight and price formats remain unchanged.

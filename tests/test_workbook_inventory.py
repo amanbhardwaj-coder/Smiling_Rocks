@@ -155,10 +155,11 @@ class ClientColorTests(unittest.TestCase):
         self.assertTrue(report['summary']['publish_ready'])
         self.assertEqual(set(result['Metal']),{'14K White Yellow Gold','18K White Yellow Gold','14K White Rose Gold','18K White Rose Gold'})
 
-    def test_explicit_list_requires_both_prices_but_adds_default(self):
-        _,report=build_from_items([self.explicit()],rules=rules([row()]))
-        self.assertFalse(report['summary']['publish_ready'])
-        self.assertIn('missing_karat_prices',set(report['issues']['issue']))
+    def test_explicit_list_respects_karat_presence_and_adds_default(self):
+        result,report=build_from_items([self.explicit()],rules=rules([row()]))
+        self.assertTrue(report['summary']['publish_ready'])
+        self.assertEqual(len(result),3)
+        self.assertTrue(result['Stock Number'].str.contains('-14K').all())
         result,report=build_from_items([self.explicit('Yellow'),self.explicit('Yellow',purity='18K')],rules=rules([row()]))
         self.assertTrue(report['summary']['publish_ready'])
         self.assertEqual(len(result),4)

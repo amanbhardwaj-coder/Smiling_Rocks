@@ -534,7 +534,7 @@ def extract(path_or_file, diagnostics=None):
                                   ('dc', 'srp', '14kdc', '18kdc', '14ksrp', '18ksrp')},
                     'dc':  _num(cell(row, 'dc')),
                     'srp': _num(cell(row, 'srp')),
-                    'total_dia': 0.0,
+                    'total_dia': 0.0, 'total_dia_present': False,
                     'centers': [], 'sides': [], 'unrecognized_stones': [],
                 }
             if cur is None:
@@ -554,9 +554,25 @@ def extract(path_or_file, diagnostics=None):
                 previous=cur['instructions'].get(target,'')
                 if previous and _norm_header(previous) in labels:previous=''
                 if previous and previous.strip().casefold()!=value.strip().casefold():
-                    diagnostics.append({'severity':'error','issue':'conflicting_block_instructions',
+                    from metal_colors import parse_colors
+                    equivalent=False
+                    try:
+                        if target=='available_metals':
+                            equivalent=set(parse_colors(previous))==set(parse_colors(value))
+                        elif target=='variation' and {previous.strip().lower(),value.strip().lower()}=={'yes','no'}:
+                            members=cur['instructions'].get('styles','')
+                            cols=cur['instructions'].get('columns','')
+                            metals=cur['instructions'].get('available_metals','')
+                            # A redundant flag cannot affect a single style
+                            # with only Metal and one explicitly offered color.
+                            equivalent=(len([v for v in re.split('[,#;\n]+',members) if v.strip()])==1
+                                        and _norm_header(cols)=='metal' and len(parse_colors(metals))==1)
+                    except ValueError:
+                        pass
+                    diagnostics.append({'severity':'warning' if equivalent else 'error',
+                                        'issue':'equivalent_block_instructions' if equivalent else 'conflicting_block_instructions',
                                         'sheet':sheet_name,'source_row':r+1,
-                                        'details':f'Different {field} values within one product block.'})
+                                        'details':f'Different {field} values within one product block; first retained.'})
                 else:cur['instructions'][target]=value
 
             # In P.O.-style sheets, the real stock number is on a later detail row.
@@ -567,7 +583,7 @@ def extract(path_or_file, diagnostics=None):
 
             # Jewelry type appears in the style col on a detail line
             for cand in (style, desc):
-                if cand.upper() in ['RING', 'NECKLACE', 'EARRING', 'BRACELET', 'PENDANT', 'BAND']:
+                if cand.upper() in ['RING', 'NECKLACE', 'EARRING', 'BRACELET', 'PENDANT', 'BAND', 'BANGLE', 'BROOCH', 'CHARM']:
                     cur['jtype'] = cand.title()
 
             # Record unknown positive-weight stone rows instead of silently dropping them.
@@ -591,7 +607,17 @@ def extract(path_or_file, diagnostics=None):
             # Total Dia. CTS row (anywhere in the row)
             for j, c in enumerate(row):
                 if c and 'Total Dia.' in str(c) and j + 1 < len(row):
-                    cur['total_dia'] = _num(row[j + 1])
+                    raw_total = row[j + 1]
+                    try:
+                        parsed_total = Decimal(str(raw_total).replace(',', '').strip())
+                        if not parsed_total.is_finite() or parsed_total < 0:
+                            raise ValueError('invalid total')
+                        cur['total_dia'] = float(parsed_total)
+                        cur['total_dia_present'] = True
+                    except (ValueError, ArithmeticError):
+                        diagnostics.append(dict(severity='error',issue='invalid_source_total_carat',
+                            stock_number=cur.get('base',''),sheet=sheet_name,source_row=r+1,
+                            details='Total Dia. CTS is not a nonnegative number.'))
 
         if cur:
             finish(cur)
@@ -704,7 +730,7 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
             cen_ct   = sum(c['carat'] for c in it['centers'])
             side_ct  = sum(s['carat'] for s in it['sides'])
             side_pcs = sum(s['pcs']   for s in it['sides'])
-            weight   = it['total_dia'] if it['total_dia'] > 0 else (cen_ct + side_ct)
+            weight   = it['total_dia'] if it.get('total_dia_present') or it['total_dia'] > 0 else (cen_ct + side_ct)
             shape = (it['centers'][0]['shape'] if it['centers']
                      else (it['sides'][0]['shape'] if it['sides'] else 'Round')) or 'Round'
             side_shape = (it['sides'][0]['shape'] if it['sides'] else 'Round') or 'Round'
@@ -713,7 +739,7 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
             for C in _item_colors(it):
                 metal = _metal_name(purity, C)
                 wt = _fmt2_fixed(weight)                # 2dp Weight w/ trailing zero
-                title = re.sub(r'\s+', ' ', f"{item_collection} {style} {wt}CT {metal} {subcat}").strip()
+                title = re.sub(r'\s+', ' ', ' '.join(filter(None,[item_collection,style,wt+'CT' if wt else '',metal,subcat]))).strip()
                 urls = image_map.get((base.upper(), C), [])[:MAX_IMAGES]
                 imgcols = {f'Image Url {i}': (urls[i-1] if i <= len(urls) else '')
                            for i in range(1, MAX_IMAGES + 1)}

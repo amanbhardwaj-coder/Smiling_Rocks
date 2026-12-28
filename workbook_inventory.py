@@ -5,7 +5,7 @@ no reference CSV, prices or image URLs are required from that saved catalogue.
 Uploaded grouping instructions and per-purity prices remain authoritative.
 """
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, ROUND_FLOOR
 import re
 import json
 import hashlib
@@ -46,7 +46,7 @@ def _normal_center_weight(value):
 TAXONOMY_FIELDS=('Jewelry Style','Config Field 13','Config Field 14','Tags')
 
 def _canonical_taxonomy(value):
-    aliases={'fashionbridal':'Fashion Bridals','temtationofeve':'Temptation Of Eve'}
+    aliases={'fashionbridal':'Fashion Bridals','temtationofeve':'Temptation Of Eve','eiffiel':'Eiffel','effiel':'Eiffel','bridaleffiel':'Bridal Eiffel','bridaleiffiel':'Bridal Eiffel'}
     return aliases.get(_key(value),value)
 
 def _normalize_profile_taxonomy(row):
@@ -55,6 +55,53 @@ def _normalize_profile_taxonomy(row):
         row[field]=','.join(_canonical_taxonomy(v.strip()) for v in value.split(',')) if field=='Tags' else _canonical_taxonomy(value)
     for field in ('Short Title','Description'):
         row[field]=re.sub(r'\bTEMTATION OF EVE\b','Temptation Of Eve',row.get(field,'') or '',flags=re.I)
+
+def _source_weight(value):
+    """Source numeric weight at two decimals; remove binary floating-point noise only."""
+    n=_number(value)
+    if n is None or n<0:return ''
+    n=n.quantize(Decimal('0.000000001'),rounding=ROUND_HALF_UP).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
+    return format(n,'.2f') if n else ''
+
+
+def _display_name(value):
+    value=re.sub(r'\s+',' ',str(value or '').strip())
+    return _canonical_taxonomy(value).title() if value.isupper() or value.islower() else _canonical_taxonomy(value)
+
+
+def _source_titles(row, item, collection):
+    """Separate the title's quarter-carat bucket from the actual weight."""
+    actual=row.get('Weight','')
+    n=_number(actual)
+    bucket=n if n is not None and n<Decimal('0.25') else (n/Decimal('0.25')).to_integral_value(rounding=ROUND_FLOOR)*Decimal('0.25') if n else None
+    label=_display_name(item.get('source_display_style') or row.get('Jewelry Style'))
+    # Broad collection names are filter context; keep concise source design names.
+    prefix={'Essentials':'Essential','Bridals':'Bridal','Haute Couture':'Haute Couture',"Men's":'','Fashion Collections':''}.get(collection,'')
+    if prefix and _key(prefix) in _key(label):prefix=''
+    subcat=_display_name(row.get('Jewelry Sub-Category'))
+    if _key(subcat) in _key(label):subcat=''
+    def title(weight):
+        return ' '.join(v for v in (prefix,label,weight,row.get('Metal',''),subcat) if v)
+    row['Short Title']=title(format(bucket,'.2f')+'CT' if bucket else '')
+    row['Description']=title(actual+' ct' if actual else '')
+
+
+def _apply_confirmed_style_name(row, source_style):
+    """Only the named style corrections explicitly requested in the feedback.
+    Other source labels drive titles while approved filter taxonomy is retained.
+    """
+    label=_key(source_style)
+    if label in ('sparklebangle','flora'):
+        name={'sparklebangle':'Sparkle Bangle','flora':'Flora'}[label]
+        row.update({'Jewelry Style':name,'Config Field 13':name,'Config Field 14':'Fashion','Tags':'Fashion,'+name})
+    elif label=='solitairestud':
+        old=row.get('Jewelry Style','')
+        row['Jewelry Style']='Solitaire Stud'
+        if _key(row.get('Config Field 14'))==_key(old):row['Config Field 14']='Solitaire Stud'
+        row['Tags']=','.join('Solitaire Stud' if _key(t)==_key(old) else t for t in row.get('Tags','').split(','))
+    elif label in ('eiffiel','eiffel','effiel'):
+        for field in TAXONOMY_FIELDS:
+            row[field]=','.join(_canonical_taxonomy(v.strip()) for v in row.get(field,'').split(','))
 
 def _group_name(value):
     k=_key(value)
@@ -143,7 +190,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
     profile_is_unique={b:all(len(profiles.get(p['Stock Number'],[]))==1 for p in entries) for b,entries in profiles_by_base.items()}
     indexed=defaultdict(list)
     for original in items:
-        i=deepcopy(original);raw=i.get('instructions',{})
+        i=deepcopy(original);raw=i.get('instructions',{});i['source_display_style']=raw.get('style','')
         for fallback in rules.get('confirmed_instruction_fallbacks',{}).get(i['base'],[]):
             if fallback.get('fingerprint')==instruction_fingerprint(raw):
                 updates={k:v for k,v in fallback.get('values',{}).items() if k in ('variation','styles','columns')}
@@ -172,8 +219,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
     selected={}
     for key,rows in indexed.items():
         preferred=[i for i in rows if i.get('combined')] or rows
-        signatures={(i['dc'],i['srp'],i.get('default_color'),str(i.get('instructions'))) for i in preferred}
-        if len(signatures)>1:
+        if len(preferred)>1:
             issue('warning','duplicate_client_item_first_used','-'.join(key),
                   'First source record retained; discarded competing records: '+json.dumps([{'sheet':r.get('sheet'),'row':r.get('source_row'),'DC':r['dc'],'SRP':r['srp'],'default':r.get('default_color'),'instructions':r.get('instructions')} for r in preferred[1:]],default=str),
                   sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
@@ -219,8 +265,15 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     # Compatibility for old templates: approved values only, never image filenames.
                     colors=tuple(dict.fromkeys(parse_color(p['Metal']) for p in profiles_by_base.get(base,[]) if p.get('Metal') and f"-{item['purity']}" in p.get('Stock Number','')))
                     if not colors:colors=(parse_color(item.get('default_color_raw') or item.get('default_color')), )
-                default=parse_color(item.get('default_color_raw') or item.get('default_color'))
-                if item.get('default_color_raw'):defaults.append((item['purity'],default))
+                raw_default=str(item.get('default_color_raw') or '').strip()
+                explicit_colors=parse_colors(raw.get('available_metals','')) if item.get('available_metals_present') else ()
+                if not raw_default and len(explicit_colors)==1:
+                    default=explicit_colors[0]
+                    defaults.append((item['purity'],default))
+                    issue('warning','default_metal_recovered',base,'Blank default recovered from sole explicitly offered metal '+default+'.',sheet=item.get('sheet'),source_row=item.get('source_row'))
+                else:
+                    default=parse_color(raw_default or item.get('default_color'))
+                    if raw_default:defaults.append((item['purity'],default))
                 if default not in colors:
                     issue('warning','default_metals_added',base,'Included source default '+default+' for '+item['purity']+' only.')
                 colors=tuple(dict.fromkeys((*colors,default)))
@@ -398,6 +451,16 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                         if 'caratweight' in columns and not row.get('Config field 11'):row['Config field 11']=row.get('Weight','')
                         row['Short Title']=re.sub(r'\s+',' ',f"{row.get('Config Field 13','')} {row.get('Jewelry Style','')} {row.get('Weight','')}CT {row['Metal']} {row.get('Jewelry Sub-Category','')}").strip()
                         row['Description']=row['Short Title']
+                    if item.get('total_dia_present'):
+                        row['Weight']=_source_weight(item['total_dia'])
+                        if 'caratweight' in columns or row.get('Config field 11'):
+                            row['Config field 11']=row['Weight']
+                        if item.get('jtype'):
+                            row['Jewelry Sub-Category']=item['jtype']
+                        elif base.startswith('SRBA-'):
+                            row['Jewelry Sub-Category']='Bangle'
+                        _apply_confirmed_style_name(row,item.get('source_display_style',''))
+                        _source_titles(row,item,_group_name(collection))
                     row['Center Carat Weight']=_normal_center_weight(row.get('Center Carat Weight',''))
                     if _number(row.get('Side Carat Weight',''))==0:row['Side Carat Weight']=''
                     _normalize_profile_taxonomy(row)

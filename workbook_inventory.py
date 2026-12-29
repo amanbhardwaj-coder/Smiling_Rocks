@@ -340,7 +340,19 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         if removed:
             issue('warning','overlapping_group_first_used',base,'Previously claimed styles skipped: '+','.join(removed))
         claimed.update(members)
-        group_specs.append((members,base,signature[4]))
+        split=next((r for r in rules.get('approved_group_splits',[])
+                    if set(r['members'])==set(proposed)),None)
+        if split:
+            standalone=set(split['standalone']) & set(members)
+            remaining=tuple(b for b in members if b not in standalone)
+            if remaining:
+                group_specs.append((remaining,remaining[0],signature[4]))
+            for b in members:
+                if b in standalone:
+                    group_specs.append(((b,),b,declared.get(b,signature)[4]))
+            if standalone:
+                issue('warning','approved_group_split',base,'Previously confirmed separate masters: '+','.join(sorted(standalone)))
+        else:group_specs.append((members,base,signature[4]))
     output=[]
     from source_audit import is_approved_material_exclusion
     source_bases={i['base'] for i in items}|{d.get('stock_number') for d in diagnostics or [] if d.get('quarantined') and not is_approved_material_exclusion(d)}
@@ -455,13 +467,19 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     approved_shape=rules.get('approved_source_shapes',{}).get(base)
                     if approved_shape and 'shape' in columns:
                         stones=item.get('centers',[])+item.get('sides',[])
-                        if approved_shape not in {s['shape'] for s in stones} or item.get('unrecognized_stones'):
+                        source_shapes={s['shape'] for s in stones if s['shape']}
+                        shape_matches=approved_shape in source_shapes or (approved_shape=='Mixed' and len(source_shapes)>1)
+                        if not shape_matches or item.get('unrecognized_stones'):
                             issue('error','approved_source_shape_unresolved',sku,'Reviewed selectable shape is not present in recognized source stones.')
                         else:row['Shape']=approved_shape
                     reviewed_center=False
-                    if base in rules.get('approved_single_piece_centers',[]) and 'centercaratweight' in columns:
+                    center_match=rules.get('approved_center_stone_matches',{}).get(base)
+                    if (base in rules.get('approved_single_piece_centers',[]) or center_match) and 'centercaratweight' in columns:
                         stones=item.get('centers',[])+item.get('sides',[])
                         singles=[s for s in stones if s['pcs']==1]
+                        if center_match:
+                            singles=[s for s in singles if s['shape']==center_match['shape'] and _number(s['carat'])==_number(center_match['carat'])]
+                            if stone_fingerprint(item) not in center_match['fingerprints']:singles=[]
                         if (len(singles)!=1 or item.get('unrecognized_stones')
                             or (item.get('centers') and item['centers']!=singles)):
                             issue('error','approved_single_piece_center_unresolved',sku,'Reviewed center assignment requires one recognized single-piece source stone.')

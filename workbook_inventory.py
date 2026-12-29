@@ -514,7 +514,8 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     row['Center Carat Weight']=_normal_center_weight(row.get('Center Carat Weight',''))
                     if 'pricing_stones' in item:
                         from pricing_fields import pricing_values
-                        values,pricing_notes=pricing_values(item,row,pricing_center)
+                        values,pricing_notes=pricing_values(item,row,pricing_center,
+                            rules.get('approved_pricing_center_matches',{}).get(base))
                         row.update(values)
                         for kind,detail in pricing_notes:
                             issue('warning',kind,sku,detail,sheet=item.get('sheet'),source_row=item.get('source_row'))

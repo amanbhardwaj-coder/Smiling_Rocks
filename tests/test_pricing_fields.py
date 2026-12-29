@@ -121,3 +121,44 @@ class PricingRecheckTests(unittest.TestCase):
         i=app.extract(quote(False))[0];i['pricing_stones']=i['pricing_stones'][:1]
         r,_=pricing_values(i,{'Shape':'Oval','Center Carat Weight':'1.25','Side Carat Weight':'','Comments':'1 Pcs | 1.20 ct | Oval Pink'})
         self.assertEqual(r['Side Stone Total Cost'],'0')
+
+class ApprovedPricingAssignmentTests(unittest.TestCase):
+    def fixture(self):
+        from workbook_inventory import stone_fingerprint
+        i=app.extract(quote(False))[0]
+        p=row();p.update({'Shape':'Round','Center Carat Weight':'2','Side Carat Weight':'0.1'})
+        saved=rules([p])
+        saved['approved_pricing_center_matches']={i['base']:{
+            'fingerprints':[stone_fingerprint(i)],
+            'centers':[i['pricing_stones'][0]['record']]}}
+        return i,saved
+
+    def test_approved_source_assignment_recalculates_amount_without_changing_selectors(self):
+        i,saved=self.fixture()
+        i['pricing_stones'][1]['amount']=37
+        d,report=build_from_items([i],rules=saved)
+        r=d.iloc[0]
+        self.assertEqual(r['Side Stone Total Cost'],'37')
+        self.assertEqual(r['Center Color'],'Colored')
+        self.assertEqual(r['Shape'],'Round')
+        self.assertEqual(r['Center Carat Weight'],'2')
+
+    def test_approved_assignment_does_not_reuse_stale_fingerprint(self):
+        i,saved=self.fixture()
+        saved['approved_pricing_center_matches'][i['base']]['fingerprints']=['stale']
+        saved['profiles'][i['base']+'-14KW'][0].update({'Shape':'Oval','Center Carat Weight':'1.2'})
+        d,report=build_from_items([i],rules=saved)
+        self.assertEqual(d.iloc[0]['Side Stone Total Cost'],'')
+        self.assertIn('pricing_center_assignment_unresolved',set(report['issues']['issue']))
+
+    def test_approved_multiple_center_lines_exclude_both(self):
+        from copy import deepcopy
+        from workbook_inventory import stone_fingerprint
+        i,saved=self.fixture()
+        # Two separate source rows, each with its own amount.
+        second=deepcopy(i['pricing_stones'][0])
+        second['carat']=1.3;second['record']['carat']=1.3;second['amount']=220
+        i['pricing_stones'].append(second);i['sides'].append(second['record'])
+        saved['approved_pricing_center_matches'][i['base']]={'fingerprints':[stone_fingerprint(i)],'centers':[i['pricing_stones'][0]['record'],second['record']]}
+        d,_=build_from_items([i],rules=saved)
+        self.assertEqual(d.iloc[0]['Side Stone Total Cost'],'25')

@@ -127,7 +127,7 @@ def comment_partition(stones, row):
             return []
     return None
 
-def pricing_values(item, row=None, reviewed_center=None):
+def pricing_values(item, row=None, reviewed_center=None, approved_pricing=None):
     result=dict.fromkeys(NEW_FIELDS,'');result['Center Color']=''
     notes=[]
     if 'pricing_stones' not in item:return result,notes
@@ -143,7 +143,24 @@ def pricing_values(item, row=None, reviewed_center=None):
         notes.append(('pricing_stone_assignment_unresolved','Unrecognized source stone lines prevent a verified cost breakdown.'))
         return result,notes
     selected=[i for i,s in enumerate(stones) if s['explicit_center'] or s.get('separate_priced')]
-    if reviewed_center is not None:
+    if approved_pricing is not None:
+        # An explicit private approval covers only the verified source stone
+        # composition, not prices: all amounts are read from the current file.
+        from workbook_inventory import stone_fingerprint
+        reviewed=[]
+        targets=approved_pricing.get('centers',[])
+        valid=bool(targets) and stone_fingerprint(item) in approved_pricing.get('fingerprints',[])
+        for target in targets:
+            matches=[i for i,s in enumerate(stones) if s['record']==target and i not in reviewed]
+            if len(matches)!=1:
+                valid=False;break
+            reviewed.extend(matches)
+        if (not valid or not set(selected).issubset(reviewed)
+            or (reviewed_center is not None and not any(stones[i]['record']==reviewed_center for i in reviewed))):
+            notes.append(('pricing_center_assignment_unresolved','Approved pricing center assignment no longer matches the source; review the changed stone lines.'))
+            return result,notes
+        selected=reviewed
+    elif reviewed_center is not None:
         reviewed=[i for i,s in enumerate(stones) if s['record']==reviewed_center]
         if len(reviewed)!=1:
             notes.append(('pricing_center_assignment_unresolved','Reviewed center line is not uniquely identifiable.'))

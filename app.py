@@ -804,12 +804,13 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
                     'Comments':                comment,
                 })
 
-    from pricing_fields import pricing_values
+    from pricing_fields import pricing_values,apply_single_stone_solitaire
     for record in out:
         base, suffix=record['Stock Number'].rsplit('-',1)
         it=by_base[base][suffix[:3]]
         if 'pricing_stones' in it:
-            values,_=pricing_values(it,record)
+            center=apply_single_stone_solitaire(it,record)
+            values,_=pricing_values(it,record,center)
             record.update(values)
     df = pd.DataFrame(out)
     for c in COLUMNS:

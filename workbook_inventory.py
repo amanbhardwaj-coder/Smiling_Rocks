@@ -496,6 +496,12 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             row['Comments']=core._build_comment([center],sides)
                             reviewed_center=True
                             pricing_center=center
+                    if not rules.get('approved_pricing_center_matches',{}).get(base):
+                        from pricing_fields import apply_single_stone_solitaire
+                        solitaire_center=apply_single_stone_solitaire(item,row)
+                        if solitaire_center is not None:
+                            reviewed_center=True
+                            pricing_center=solitaire_center
                     if not exact_profile:
                         if not candidates and not item.get('centers') and not reviewed_center:issue('warning','new_style_center_assignment_review',sku,'No explicit CS marker; parsed stones are side stones. Confirm center/side assignment.')
                         if 'caratweight' in columns and not row.get('Config field 11'):row['Config field 11']=row.get('Weight','')

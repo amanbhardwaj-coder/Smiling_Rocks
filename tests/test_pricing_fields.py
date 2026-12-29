@@ -162,3 +162,48 @@ class ApprovedPricingAssignmentTests(unittest.TestCase):
         saved['approved_pricing_center_matches'][i['base']]={'fingerprints':[stone_fingerprint(i)],'centers':[i['pricing_stones'][0]['record'],second['record']]}
         d,_=build_from_items([i],rules=saved)
         self.assertEqual(d.iloc[0]['Side Stone Total Cost'],'25')
+
+class SingleStoneSolitaireTests(unittest.TestCase):
+    def fixture(self, solitaire=True, extra_stone=False):
+        i=app.extract(quote(False))[0]
+        if not extra_stone:
+            i['sides']=i['sides'][:1]
+            i['pricing_stones']=i['pricing_stones'][:1]
+        label='Solitaire Ring' if solitaire else 'Flora'
+        i['instructions'].update({'collection':'Essentials' if solitaire else 'Fashion Collections','style':label})
+        p=row()
+        p.update({'Jewelry Style':label,'Config Field 13':'Essential' if solitaire else 'Flora',
+                  'Shape':'Oval','Center Carat Weight':'','Side Carat Weight':'1.2','Side Total Stones':'1',
+                  'Side Color':'Pink','Side Stone Shape':'Oval','Side Clarity':'SI1','Center Clarity':''})
+        return i,rules([p])
+
+    def test_unmarked_single_stone_solitaire_is_center_not_side(self):
+        i,r=self.fixture()
+        df,_=build_from_items([i],rules=r)
+        v=df.iloc[0]
+        self.assertEqual(v['Center Carat Weight'],'1.2')
+        self.assertEqual(v['Center Color'],'Colored')
+        self.assertEqual(v['Side Stone Total Cost'],'0')
+        for field in ('Side Carat Weight','Side Total Stones','Side Color','Side Clarity','Side Stone Shape'):
+            self.assertEqual(v[field],'')
+        self.assertTrue(v['Comments'].startswith('Center Stone Details'))
+        self.assertEqual(v['Center Clarity'],'')
+
+    def test_multi_stone_solitaire_not_repartitioned_by_single_stone_rule(self):
+        i,r=self.fixture(extra_stone=True)
+        df,_=build_from_items([i],rules=r)
+        self.assertEqual(df.iloc[0]['Center Carat Weight'],'')
+        self.assertEqual(df.iloc[0]['Side Stone Total Cost'],'225')
+
+    def test_other_jewelry_with_single_stone_not_repartitioned(self):
+        i,r=self.fixture(solitaire=False)
+        df,_=build_from_items([i],rules=r)
+        self.assertEqual(df.iloc[0]['Center Carat Weight'],'')
+        self.assertEqual(df.iloc[0]['Side Stone Total Cost'],'200')
+
+    def test_existing_single_center_weight_is_refreshed_from_source(self):
+        i,r=self.fixture()
+        p=r['profiles'][i['base']+'-14KW'][0]
+        p.update({'Center Carat Weight':'1','Side Carat Weight':'','Side Total Stones':''})
+        df,_=build_from_items([i],rules=r)
+        self.assertEqual(df.iloc[0]['Center Carat Weight'],'1.2')

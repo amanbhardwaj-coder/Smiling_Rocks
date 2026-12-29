@@ -127,6 +127,28 @@ def comment_partition(stones, row):
             return []
     return None
 
+def apply_single_stone_solitaire(item, row):
+    """For explicitly classified solitaires, one recognized stone is the center.
+    Never infer a center from a lone source line containing multiple pieces.
+    """
+    if not re.match(r'^solitaire(?:\b|$)',str(row.get('Jewelry Style') or '').strip(),re.I):
+        return None
+    stones=item.get('pricing_stones',[])
+    if len(stones)!=1 or item.get('unrecognized_stones'):return None
+    stone=stones[0]
+    if number(stone['pcs'])!=1 or not number(stone['carat']) or not stone['shape'] or not stone['color']:return None
+    if item.get('total_dia_present') and (number(item.get('total_dia')) is None or abs(number(item['total_dia'])-number(stone['carat']))>Decimal('0.005')):return None
+    if (number(row.get('Center Carat Weight'))==number(stone['carat']) and row.get('Shape')==stone['shape']
+        and not number(row.get('Side Carat Weight')) and not number(row.get('Side Total Stones'))):
+        return None
+    import app as core
+    center=stone['record']
+    row.update({'Shape':stone['shape'],'Center Carat Weight':fmt(number(stone['carat'])),
+                'Center Clarity':(row.get('Center Clarity') or row.get('Side Clarity') or '') if stone['color']=='White' else '',
+                'Side Carat Weight':'','Side Total Stones':'','Side Color':'','Side Clarity':'','Side Stone Shape':'',
+                'Comments':core._build_comment([center],[])})
+    return center
+
 def pricing_values(item, row=None, reviewed_center=None, approved_pricing=None):
     result=dict.fromkeys(NEW_FIELDS,'');result['Center Color']=''
     notes=[]

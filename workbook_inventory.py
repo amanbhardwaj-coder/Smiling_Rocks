@@ -446,8 +446,38 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             old_metal=next(iter(previous_metals))
                             if old_metal and old_metal!=row['Metal']:
                                 for text_field in ['Short Title','Description']:row[text_field]=row.get(text_field,'').replace(old_metal,row['Metal'])
+                    # Reviewed private exceptions are scoped to a source style and
+                    # active client-declared dimensions. Never change its group.
+                    for dimension, policy in rules.get('approved_option_policies',{}).get(base,{}).items():
+                        if dimension in ('ringsize','length') and dimension in columns:
+                            available=DIMENSIONS[dimension][1]
+                            if not row.get(available):row[available]=policy
+                    approved_shape=rules.get('approved_source_shapes',{}).get(base)
+                    if approved_shape and 'shape' in columns:
+                        stones=item.get('centers',[])+item.get('sides',[])
+                        if approved_shape not in {s['shape'] for s in stones} or item.get('unrecognized_stones'):
+                            issue('error','approved_source_shape_unresolved',sku,'Reviewed selectable shape is not present in recognized source stones.')
+                        else:row['Shape']=approved_shape
+                    reviewed_center=False
+                    if base in rules.get('approved_single_piece_centers',[]) and 'centercaratweight' in columns:
+                        stones=item.get('centers',[])+item.get('sides',[])
+                        singles=[s for s in stones if s['pcs']==1]
+                        if (len(singles)!=1 or item.get('unrecognized_stones')
+                            or (item.get('centers') and item['centers']!=singles)):
+                            issue('error','approved_single_piece_center_unresolved',sku,'Reviewed center assignment requires one recognized single-piece source stone.')
+                        else:
+                            center=singles[0]; sides=[s for s in stones if s is not center]
+                            row['Shape']=center['shape']
+                            row['Center Carat Weight']=core._fmt(center['carat'])
+                            row['Side Carat Weight']=core._fmt(sum(s['carat'] for s in sides))
+                            row['Side Total Stones']=core._fmt(sum(s['pcs'] for s in sides))
+                            shapes={s['shape'] for s in sides}
+                            row['Side Stone Shape']='Mixed' if len(shapes)>1 else next(iter(shapes),'')
+                            # Repartition stone detail only; retain established grade policy.
+                            row['Comments']=core._build_comment([center],sides)
+                            reviewed_center=True
                     if not exact_profile:
-                        if not candidates and not item.get('centers'):issue('warning','new_style_center_assignment_review',sku,'No explicit CS marker; parsed stones are side stones. Confirm center/side assignment.')
+                        if not candidates and not item.get('centers') and not reviewed_center:issue('warning','new_style_center_assignment_review',sku,'No explicit CS marker; parsed stones are side stones. Confirm center/side assignment.')
                         if 'caratweight' in columns and not row.get('Config field 11'):row['Config field 11']=row.get('Weight','')
                         row['Short Title']=re.sub(r'\s+',' ',f"{row.get('Config Field 13','')} {row.get('Jewelry Style','')} {row.get('Weight','')}CT {row['Metal']} {row.get('Jewelry Sub-Category','')}").strip()
                         row['Description']=row['Short Title']

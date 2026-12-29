@@ -97,7 +97,7 @@ COLOR_MAP = {
 }
 COLOR_NAME = {'W':'White','Y':'Yellow','R':'Rose'}
 
-# Exact 41-column VDB schema (order matters).
+# VDB schema (existing order retained; pricing columns appended).
 COLUMNS = [
     'Master Stock','Stock Number','Jewelry Sub-Category','Jewelry Style','Config Field 13',
     'Config Field 14','Tags','Short Title','Description','Metal',
@@ -106,6 +106,7 @@ COLUMNS = [
     'Center Carat Weight','Available Center Carat Weight','Center Color','Center Clarity','Shape','Supported Shape Variations',
     'Side Carat Weight','Side Total Stones','Side Color','Side Clarity','Side Stone Shape',
     'Config Field 6','Available Config Field 6','Comments','barcode No','Available Config Field 7','Available Ring Size',
+    'Metal Total Weight','Side Stone Total Cost','Total Labour Cost',
 ]
 
 
@@ -320,6 +321,8 @@ _HEADER_ALIASES = {
     'pcs':        ('dpcs', 'dpc'),
     'size':       ('dsize',),
     'ct':         ('gmcts', 'gmct'),
+    'amount':     ('amt','amount'),
+    'total_labour': ('ttllab','totallabour','totallabor'),
     'dc':         ('dc',),
     'srp':        ('srp',),
     '14kdc':      ('14kdc',),
@@ -536,6 +539,10 @@ def extract(path_or_file, diagnostics=None):
                     'srp': _num(cell(row, 'srp')),
                     'total_dia': 0.0, 'total_dia_present': False,
                     'centers': [], 'sides': [], 'unrecognized_stones': [],
+                    'pricing_metals': [], 'pricing_stones': [],
+                    'pricing_amount_header': 'amount' in idx,
+                    'pricing_labour_header': 'total_labour' in idx,
+                    'pricing_labour': cell(row,'total_labour'),
                 }
             if cur is None:
                 continue
@@ -590,6 +597,10 @@ def extract(path_or_file, diagnostics=None):
             pcs   = _num(cell(row, 'pcs'))
             carat = _num(cell(row, 'ct'))
             tk = _toks(desc)
+            from pricing_fields import metal_purity
+            metal=metal_purity(desc,purity,combined)
+            if metal:
+                cur['pricing_metals'].append({'purity':metal,'weight':cell(row,'ct')})
             if (tk[:1] == ['CS'] or any(c in SHAPE_MAP for c in tk)) and pcs > 0 and carat > 0:
                 rec = {
                     'shape': next((SHAPE_MAP[c] for c in tk if c in SHAPE_MAP), ''),
@@ -600,9 +611,11 @@ def extract(path_or_file, diagnostics=None):
                     cur['unrecognized_stones'].append({'description': desc, 'pcs': pcs,
                                                        'carat': carat, 'issue': 'unrecognized_color'})
                 (cur['centers'] if tk[:1] == ['CS'] else cur['sides']).append(rec)
+                cur['pricing_stones'].append(dict(rec,record=rec,amount=cell(row,'amount'),explicit_center=tk[:1]==['CS']))
 
             elif pcs > 0 and carat > 0:
                 cur['unrecognized_stones'].append({'description': desc, 'pcs': pcs, 'carat': carat})
+                cur['pricing_stones'].append(dict(shape='',color='',pcs=pcs,carat=carat,amount=cell(row,'amount'),explicit_center=False))
 
             # Total Dia. CTS row (anywhere in the row)
             for j, c in enumerate(row):
@@ -775,6 +788,13 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
                     'Comments':                comment,
                 })
 
+    from pricing_fields import pricing_values
+    for record in out:
+        base, suffix=record['Stock Number'].rsplit('-',1)
+        it=by_base[base][suffix[:3]]
+        if 'pricing_stones' in it:
+            values,_=pricing_values(it,record)
+            record.update(values)
     df = pd.DataFrame(out)
     for c in COLUMNS:
         if c not in df.columns:

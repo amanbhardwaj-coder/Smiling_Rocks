@@ -393,7 +393,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     candidates=context or candidates
                     if candidates:
                         for field in candidates[0]:
-                            if field in ('Stock Number','Master Stock','Metal') or field.startswith('Available ') or field=='Supported Shape Variations':continue
+                            if field in ('Stock Number','Master Stock','Metal','Metal Total Weight','Side Stone Total Cost','Total Labour Cost') or field.startswith('Available ') or field=='Supported Shape Variations':continue
                             if not exact_profile and field in ('Short Title','Description','barcode No'):continue
                             values={p.get(field,'') for p in candidates}
                             if len(values)==1:row[field]=next(iter(values))
@@ -473,6 +473,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             issue('error','approved_source_shape_unresolved',sku,'Reviewed selectable shape is not present in recognized source stones.')
                         else:row['Shape']=approved_shape
                     reviewed_center=False
+                    pricing_center=None
                     center_match=rules.get('approved_center_stone_matches',{}).get(base)
                     if (base in rules.get('approved_single_piece_centers',[]) or center_match) and 'centercaratweight' in columns:
                         stones=item.get('centers',[])+item.get('sides',[])
@@ -494,6 +495,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             # Repartition stone detail only; retain established grade policy.
                             row['Comments']=core._build_comment([center],sides)
                             reviewed_center=True
+                            pricing_center=center
                     if not exact_profile:
                         if not candidates and not item.get('centers') and not reviewed_center:issue('warning','new_style_center_assignment_review',sku,'No explicit CS marker; parsed stones are side stones. Confirm center/side assignment.')
                         if 'caratweight' in columns and not row.get('Config field 11'):row['Config field 11']=row.get('Weight','')
@@ -510,6 +512,12 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                         _apply_confirmed_style_name(row,item.get('source_display_style',''))
                         _source_titles(row,item,_group_name(collection))
                     row['Center Carat Weight']=_normal_center_weight(row.get('Center Carat Weight',''))
+                    if 'pricing_stones' in item:
+                        from pricing_fields import pricing_values
+                        values,pricing_notes=pricing_values(item,row,pricing_center)
+                        row.update(values)
+                        for kind,detail in pricing_notes:
+                            issue('warning',kind,sku,detail,sheet=item.get('sheet'),source_row=item.get('source_row'))
                     if _number(row.get('Side Carat Weight',''))==0:row['Side Carat Weight']=''
                     _normalize_profile_taxonomy(row)
                     for fld in ('Config field 11','Center Carat Weight'):

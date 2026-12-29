@@ -127,12 +127,10 @@ def comment_partition(stones, row):
             return []
     return None
 
-def apply_single_stone_solitaire(item, row):
-    """For explicitly classified solitaires, one recognized stone is the center.
+def apply_single_stone_center(item, row):
+    """One recognized physical stone is the center, regardless of jewelry style.
     Never infer a center from a lone source line containing multiple pieces.
     """
-    if not re.match(r'^solitaire(?:\b|$)',str(row.get('Jewelry Style') or '').strip(),re.I):
-        return None
     stones=item.get('pricing_stones',[])
     if len(stones)!=1 or item.get('unrecognized_stones'):return None
     stone=stones[0]

@@ -195,11 +195,11 @@ class SingleStoneSolitaireTests(unittest.TestCase):
         self.assertEqual(df.iloc[0]['Center Carat Weight'],'')
         self.assertEqual(df.iloc[0]['Side Stone Total Cost'],'225')
 
-    def test_other_jewelry_with_single_stone_not_repartitioned(self):
+    def test_other_jewelry_with_single_stone_is_center(self):
         i,r=self.fixture(solitaire=False)
         df,_=build_from_items([i],rules=r)
-        self.assertEqual(df.iloc[0]['Center Carat Weight'],'')
-        self.assertEqual(df.iloc[0]['Side Stone Total Cost'],'200')
+        self.assertEqual(df.iloc[0]['Center Carat Weight'],'1.2')
+        self.assertEqual(df.iloc[0]['Side Stone Total Cost'],'0')
 
     def test_existing_single_center_weight_is_refreshed_from_source(self):
         i,r=self.fixture()
@@ -207,3 +207,11 @@ class SingleStoneSolitaireTests(unittest.TestCase):
         p.update({'Center Carat Weight':'1','Side Carat Weight':'','Side Total Stones':''})
         df,_=build_from_items([i],rules=r)
         self.assertEqual(df.iloc[0]['Center Carat Weight'],'1.2')
+
+    def test_one_line_with_multiple_physical_stones_is_not_single_center(self):
+        i,r=self.fixture(solitaire=False)
+        i['pricing_stones'][0]['pcs']=2
+        i['pricing_stones'][0]['record']['pcs']=2
+        df,_=build_from_items([i],rules=r)
+        self.assertEqual(df.iloc[0]['Center Carat Weight'],'')
+        self.assertEqual(df.iloc[0]['Side Stone Total Cost'],'200')

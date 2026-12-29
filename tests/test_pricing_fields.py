@@ -51,3 +51,73 @@ class PricingFieldsTests(unittest.TestCase):
         i=app.extract(quote(side_cost=None))[0]
         d,report=build_from_items([i],rules=rules([row()]));self.assertEqual(d.iloc[0]['Side Stone Total Cost'],'')
         self.assertIn('pricing_side_stone_cost_missing',set(report['issues']['issue']))
+
+class PricingRecheckTests(unittest.TestCase):
+    def source_separate_quote(self, linked=True, additional_blank=False):
+        wb=Workbook();ws=wb.active;ws.title='14K'
+        ws.append(['No.','Picture','Style No','Description','D. Pcs','D.Size','Gm/Cts','Price','Amt','Set Code','Set.Price','Set.Lab','CFP.Lb + Other','TTL.Lab','Total','Tag No.','Unit Price','Qty','TTL.Cost USD','DUTY','DC','SRP','DEFAULT METAL COLOR','COLLECTION NAME',None,'COLLECTION NAME','Style Name','Variations (Yes / No)','Variation Styles','Variation Columns','Available Metals'])
+        ws.append([1,None,'SRR-90001WHT','14K - WG',None,None,2,80,160,None,None,None,None,20,None,None,None,None,'=Q2*R2+SUM(Y2:Y5)' if linked else '=Q2*R2',None,100,250,'WG','Flora',None,'Fashion Collections','Flora','No','SRR-90001WHT','Metal','White'])
+        ws.append([None,None,None,'RND - WHSR',10,None,.2,100,20])
+        ws.append([None,None,None,'OVL - YLSR',1,None,2,100,None])
+        ws['Y5']='=H4*G4'
+        if additional_blank:ws.append([None,None,None,'RND - WHSR',1,None,.1,100,None])
+        f=io.BytesIO();wb.save(f);f.seek(0);return f
+
+    def test_separately_billed_source_center_excluded_even_when_profile_has_no_center(self):
+        from pricing_fields import pricing_values
+        i=app.extract(self.source_separate_quote())[0]
+        r,_=pricing_values(i,{'Shape':'Round','Center Carat Weight':''})
+        self.assertEqual(r['Side Stone Total Cost'],'20')
+        self.assertEqual(r['Center Color'],'Yellow')
+
+    def test_unlinked_extra_formula_does_not_authorize_exclusion(self):
+        from pricing_fields import pricing_values
+        i=app.extract(self.source_separate_quote(linked=False))[0]
+        r,_=pricing_values(i,{})
+        self.assertEqual(r['Side Stone Total Cost'],'')
+
+    def test_additional_unpriced_stone_is_not_silently_zeroed(self):
+        from pricing_fields import pricing_values
+        i=app.extract(self.source_separate_quote(additional_blank=True))[0]
+        r,_=pricing_values(i,{})
+        self.assertEqual(r['Side Stone Total Cost'],'')
+
+    def test_rounded_selector_does_not_override_exact_center_detail(self):
+        from pricing_fields import pricing_values
+        i=app.extract(quote(False))[0]
+        r,_=pricing_values(i,{'Shape':'Oval','Center Carat Weight':'1.25','Comments':'Center Stone Details\n1 Pcs | 1.20 ct | Oval Pink\n\nSide Stone Details\n10 Pcs | 0.10 ct | Round White (E-F/VS)'})
+        self.assertEqual(r['Side Stone Total Cost'],'25')
+
+    def test_source_center_weight_changed_but_side_details_match(self):
+        from pricing_fields import pricing_values
+        i=app.extract(quote(False))[0]
+        r,_=pricing_values(i,{'Shape':'Oval','Center Carat Weight':'1.5','Comments':'Center Stone Details\n1 Pcs | 1.50 ct | Oval Pink\n\nSide Stone Details\n10 Pcs | 0.10 ct | Round White (E-F/VS)'})
+        self.assertEqual(r['Side Stone Total Cost'],'25')
+
+    def test_only_side_stones_in_source_matches_reviewed_side_details(self):
+        from pricing_fields import pricing_values
+        i=app.extract(quote(False))[0]
+        i['pricing_stones']=i['pricing_stones'][1:]
+        r,_=pricing_values(i,{'Shape':'Oval','Center Carat Weight':'3','Comments':'Center Stone Details\n1 Pcs | 3.00 ct | Oval Pink\n\nSide Stone Details\n10 Pcs | 0.10 ct | Round White (E-F/VS)'})
+        self.assertEqual(r['Side Stone Total Cost'],'25')
+        self.assertEqual(r['Center Color'],'')
+
+    def test_headerless_total_weight_profile_not_center_assignment(self):
+        from pricing_fields import pricing_values
+        i=app.extract(quote(False))[0]
+        r,_=pricing_values(i,{'Shape':'Oval','Center Carat Weight':'1.35','Side Carat Weight':'','Comments':'1 Pcs | 1.20 ct | Oval Pink\n10 Pcs | 0.10 ct | Round White (E-F/VS)'})
+        self.assertEqual(r['Side Stone Total Cost'],'225')
+
+    def test_absent_center_and_revised_source_side_weight(self):
+        from pricing_fields import pricing_values
+        i=app.extract(quote(False))[0]
+        i['pricing_stones']=i['pricing_stones'][1:]
+        i['total_dia_present']=True;i['total_dia']=.1
+        r,_=pricing_values(i,{'Shape':'Oval','Center Carat Weight':'3','Side Carat Weight':'.11','Comments':'Center Stone Details\n1 Pcs | 3.00 ct | Oval Pink\n\nSide Stone Details\n11 Pcs | 0.11 ct | Round White (E-F/VS)'})
+        self.assertEqual(r['Side Stone Total Cost'],'25')
+
+    def test_single_stone_center_only_profile_keeps_zero_side_cost(self):
+        from pricing_fields import pricing_values
+        i=app.extract(quote(False))[0];i['pricing_stones']=i['pricing_stones'][:1]
+        r,_=pricing_values(i,{'Shape':'Oval','Center Carat Weight':'1.25','Side Carat Weight':'','Comments':'1 Pcs | 1.20 ct | Oval Pink'})
+        self.assertEqual(r['Side Stone Total Cost'],'0')

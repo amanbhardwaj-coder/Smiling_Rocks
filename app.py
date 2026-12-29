@@ -322,6 +322,8 @@ _HEADER_ALIASES = {
     'size':       ('dsize',),
     'ct':         ('gmcts', 'gmct'),
     'amount':     ('amt','amount'),
+    'unit_rate':  ('price',),
+    'total_cost': ('ttlcostusd','totalcostusd'),
     'total_labour': ('ttllab','totallabour','totallabor'),
     'dc':         ('dc',),
     'srp':        ('srp',),
@@ -431,6 +433,7 @@ def extract(path_or_file, diagnostics=None):
             return nested_items
     wb = load_workbook(path_or_file, read_only=True, data_only=True)
     items = []
+    formula_wb=None
     for sheet_name in wb.sheetnames:
         # MFG workbooks may name sheets as `14`, `14 `, `14K`, `18`, `18K`, etc.
         # The earlier logic checked only for `18K`, so a sheet named just `18`
@@ -447,6 +450,13 @@ def extract(path_or_file, diagnostics=None):
         header_row, idx = _find_header(rows)
         if header_row is None:
             continue  # sheet doesn't look like an MFG quotation, skip silently
+
+        # The client sometimes bills stones separately through the unlabelled
+        # Y column rather than Amt. Read formulas only for that exact layout.
+        formula_rows=None
+        if idx.get('ct')==6 and idx.get('unit_rate')==7 and idx.get('amount')==8 and 24 not in idx.values() and len(rows[header_row])>24 and not _txt(rows[header_row][24]):
+            if formula_wb is None:formula_wb=load_workbook(path_or_file,read_only=True,data_only=False)
+            formula_rows=list(formula_wb[sheet_name].iter_rows(values_only=True))
 
         def cell(row, field):
             j = idx.get(field)
@@ -474,6 +484,11 @@ def extract(path_or_file, diagnostics=None):
                     raw_value=raw,quarantined=True,details=item['metal_problem'],
                     action=('Intentional Silver/Finding omission; no correction needed for this gold catalog.' if approved else 'Excluded from output. Confirm material, SKU convention and source price before enabling this item.')))
                 return
+            if formula_rows is not None:
+                from pricing_fields import separate_charge_rows
+                separate=separate_charge_rows(item,rows,formula_rows,idx)
+                for stone in item['pricing_stones']:
+                    stone['separate_priced']=stone['source_row'] in separate
             if combined:
                 for karat in ('14K', '18K'):
                     items.append(dict(item, purity=karat, dc=item['prices'][karat][0],
@@ -611,11 +626,11 @@ def extract(path_or_file, diagnostics=None):
                     cur['unrecognized_stones'].append({'description': desc, 'pcs': pcs,
                                                        'carat': carat, 'issue': 'unrecognized_color'})
                 (cur['centers'] if tk[:1] == ['CS'] else cur['sides']).append(rec)
-                cur['pricing_stones'].append(dict(rec,record=rec,amount=cell(row,'amount'),explicit_center=tk[:1]==['CS']))
+                cur['pricing_stones'].append(dict(rec,record=rec,amount=cell(row,'amount'),source_row=r+1,explicit_center=tk[:1]==['CS']))
 
             elif pcs > 0 and carat > 0:
                 cur['unrecognized_stones'].append({'description': desc, 'pcs': pcs, 'carat': carat})
-                cur['pricing_stones'].append(dict(shape='',color='',pcs=pcs,carat=carat,amount=cell(row,'amount'),explicit_center=False))
+                cur['pricing_stones'].append(dict(shape='',color='',pcs=pcs,carat=carat,amount=cell(row,'amount'),source_row=r+1,explicit_center=False))
 
             # Total Dia. CTS row (anywhere in the row)
             for j, c in enumerate(row):
@@ -636,6 +651,7 @@ def extract(path_or_file, diagnostics=None):
             finish(cur)
             cur = None
     wb.close()
+    if formula_wb is not None:formula_wb.close()
     if not items and not diagnostics:
         raise ValueError('No complete MFG items found. Check workbook headers and stock numbers.')
     return items

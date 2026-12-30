@@ -5,13 +5,14 @@ no reference CSV, prices or image URLs are required from that saved catalogue.
 Uploaded grouping instructions and per-purity prices remain authoritative.
 """
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, ROUND_FLOOR
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 import json
 import hashlib
 from copy import deepcopy
 import pandas as pd
 from saved_inventory_rules import load_rules
+from display_policy import title_carat, normalize_grades
 from metal_colors import parse_colors, parse_color, COLOR_NAMES
 
 DIMENSIONS = {
@@ -72,8 +73,7 @@ def _display_name(value):
 def _source_titles(row, item, collection):
     """Separate the title's quarter-carat bucket from the actual weight."""
     actual=row.get('Weight','')
-    n=_number(actual)
-    bucket=n if n is not None and n<Decimal('0.25') else (n/Decimal('0.25')).to_integral_value(rounding=ROUND_FLOOR)*Decimal('0.25') if n else None
+    bucket=title_carat(actual)
     label=_display_name(item.get('source_display_style') or row.get('Jewelry Style'))
     # Broad collection names are filter context; keep concise source design names.
     prefix={'Essentials':'Essential','Bridals':'Bridal','Haute Couture':'Haute Couture',"Men's":'','Fashion Collections':''}.get(collection,'')
@@ -82,7 +82,7 @@ def _source_titles(row, item, collection):
     if _key(subcat) in _key(label):subcat=''
     def title(weight):
         return ' '.join(v for v in (prefix,label,weight,row.get('Metal',''),subcat) if v)
-    row['Short Title']=title(format(bucket,'.2f')+'CT' if bucket else '')
+    row['Short Title']=title(bucket+'CT' if bucket else '')
     row['Description']=title(actual+' ct' if actual else '')
 
 
@@ -505,8 +505,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                     if not exact_profile:
                         if not candidates and not item.get('centers') and not reviewed_center:issue('warning','new_style_center_assignment_review',sku,'No explicit CS marker; parsed stones are side stones. Confirm center/side assignment.')
                         if 'caratweight' in columns and not row.get('Config field 11'):row['Config field 11']=row.get('Weight','')
-                        row['Short Title']=re.sub(r'\s+',' ',f"{row.get('Config Field 13','')} {row.get('Jewelry Style','')} {row.get('Weight','')}CT {row['Metal']} {row.get('Jewelry Sub-Category','')}").strip()
-                        row['Description']=row['Short Title']
+                        _source_titles(row,item,_group_name(collection))
                     if item.get('total_dia_present'):
                         row['Weight']=_source_weight(item['total_dia'])
                         if 'caratweight' in columns or row.get('Config field 11'):
@@ -525,6 +524,7 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                         row.update(values)
                         for kind,detail in pricing_notes:
                             issue('warning',kind,sku,detail,sheet=item.get('sheet'),source_row=item.get('source_row'))
+                    normalize_grades(row,item,pricing_category_authoritative='pricing_stones' in item)
                     if _number(row.get('Side Carat Weight',''))==0:row['Side Carat Weight']=''
                     _normalize_profile_taxonomy(row)
                     for fld in ('Config field 11','Center Carat Weight'):

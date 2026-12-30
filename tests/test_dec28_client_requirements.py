@@ -23,13 +23,13 @@ class LatestClientRequirements(unittest.TestCase):
 
     def test_latest_weight_wins_saved_weight_and_title_uses_quarter_steps(self):
         i=confirmed(total_dia=5.255,total_dia_present=True)
-        p=row();p.update({'Weight':'8.98','Config field 11':'9.00','Side Clarity':'SI1','Comments':'Approved grades'})
+        p=row();p.update({'Weight':'8.98','Config field 11':'9.00','Side Color':'E-F','Side Clarity':'SI1','Comments':'Approved grades'})
         d,_=build_from_items([i],rules=rules([p]));r=d.iloc[0]
         self.assertEqual(r['Weight'],'5.26')
         self.assertIn('5.25CT',r['Short Title'])
         self.assertIn('5.26',r['Description'])
         self.assertEqual(r['Config field 11'],'5.26')
-        self.assertEqual(r['Side Clarity'],'SI1')
+        self.assertEqual(r['Side Clarity'],'VS')
         self.assertEqual(r['Comments'],'Approved grades')
 
     def test_subquarter_and_zero_and_decimal_boundary(self):
@@ -60,7 +60,8 @@ class LatestClientRequirements(unittest.TestCase):
         d,_=build_from_items(items,rules=rules(profiles))
         self.assertEqual(set(d['Available Config field 11']),{'0.50#0.65'})
         self.assertEqual(set(d['Weight']),{'0.50','0.65'})
-        self.assertTrue(d['Short Title'].str.contains('0.50CT',regex=False).all())
+        self.assertTrue(d.loc[d['Weight']=='0.50','Short Title'].str.contains('0.50CT',regex=False).all())
+        self.assertTrue(d.loc[d['Weight']=='0.65','Short Title'].str.contains('0.75CT',regex=False).all())
 
     def test_blank_default_with_one_explicit_metal_uses_only_that_metal(self):
         i=confirmed(default_color_raw='',default_color='W',available_metals_present=True)

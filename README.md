@@ -135,3 +135,20 @@ Each explicit Available Metals cell applies only to its own karat. Include the a
 ### Display selectors
 
 Zero side carat weight is exported as blank. In confirmation-workbook conversion, when both carat selectors are declared and vary, prefer Center Carat Weight if complete and sufficient to distinguish children in the metal/shape/color context; otherwise use Config field 11 when complete and sufficient. If neither alone can represent the group, hold it for review. Both scalar details are preserved; only one availability field can be active. For all available-option fields, hide single-option lists (including conditional child lists).
+
+### Dec 30 client-confirmed display rules
+
+- Product titles use the nearest 0.25 ct (half-up at a midpoint), with two
+  decimal places; weights below 0.25 ct retain the actual displayed weight.
+  Zero-weight items have no carat text.
+- The description, Weight, stone details and selectable carat values retain
+  actual weights; the title bucket is never used for pricing or grouping.
+- White diamond details show E-F/VS. Colored stone details have no color-grade
+  or clarity-grade suffix. Mixed stone aggregates do not claim a white
+  diamond grade; identifiable white stone detail lines still show E-F/VS.
+- The pricing input `Center Color` remains White, Yellow or Colored (or blank
+  if not known); it is not the frontend color-grade field. Do not display that
+  pricing category as a diamond grade.
+- The private Dec 30 rules preserve previous group decisions and pricing-center
+  approvals. New client grouping corrections remain the responsibility of the
+  uploaded master. No private profiles belong in Git.

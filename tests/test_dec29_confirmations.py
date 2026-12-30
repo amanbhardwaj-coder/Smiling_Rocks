@@ -49,7 +49,7 @@ class Dec29Confirmations(unittest.TestCase):
         self.assertEqual(set(d['Side Carat Weight']),{'0.19'})
         self.assertEqual(set(d['Available Center Carat Weight']),{'0.217#0.387'})
         self.assertEqual(set(d['Supported Shape Variations']),{''})
-        self.assertEqual(set(d['Center Clarity']),{''})
+        self.assertEqual(set(d['Center Clarity']),{'VS'})
 
     def test_overrides_fail_closed_on_changed_source_shape(self):
         cfg=rules([row()]);cfg['approved_source_shapes']={'SRR-90001WHT':'Oval'}

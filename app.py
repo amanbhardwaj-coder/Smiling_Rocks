@@ -23,6 +23,7 @@ import zipfile
 import shutil
 import tempfile
 from decimal import Decimal, ROUND_HALF_UP
+from display_policy import title_carat, normalize_grades
 
 from collection_mappings import COLLECTION_GROUPS, CLASSIFICATIONS, BASE_CLASSIFICATIONS
 
@@ -36,8 +37,8 @@ from openpyxl import load_workbook
 DEFAULT_COLLECTION = "Auto"                  # Resolve collection/style from source and reference
 IMG_BASE     = "https://d2dtfeai6qg5ne.cloudfront.net/Smiling_Rocks/"
 MAX_IMAGES   = 8                              # Image Url 1..8
-SIDE_COLOR, SIDE_CLARITY = "E-F", "SI1"       # 29-May convention
-CEN_COLOR,  CEN_CLARITY  = "E-F", "SI1"       # 29-May convention
+SIDE_COLOR, SIDE_CLARITY = "E-F", "VS"        # Dec 30 confirmed
+CEN_COLOR,  CEN_CLARITY  = "E-F", "VS"        # Dec 30 confirmed
 
 # Curated remark → (sub-category rule, Config Field 14, Jewelry Style)
 # subcat_rule == "jtype" means: use the MFG jewelry type (Ring/Earring/...) as Sub-Category.
@@ -768,7 +769,9 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
             for C in _item_colors(it):
                 metal = _metal_name(purity, C)
                 wt = _fmt2_fixed(weight)                # 2dp Weight w/ trailing zero
-                title = re.sub(r'\s+', ' ', ' '.join(filter(None,[item_collection,style,wt+'CT' if wt else '',metal,subcat]))).strip()
+                bucket = title_carat(wt)
+                title = ' '.join(filter(None,[item_collection,style,bucket+'CT' if bucket else '',metal,subcat]))
+                description = ' '.join(filter(None,[item_collection,style,wt+' ct' if wt else '',metal,subcat]))
                 urls = image_map.get((base.upper(), C), [])[:MAX_IMAGES]
                 imgcols = {f'Image Url {i}': (urls[i-1] if i <= len(urls) else '')
                            for i in range(1, MAX_IMAGES + 1)}
@@ -782,7 +785,7 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
                     'Config Field 14':         cf14,
                     'Tags':                    tags,
                     'Short Title':             title,
-                    'Description':             '',
+                    'Description':             description,
                     'Metal':                   metal,
                     **imgcols,
                     'Available Metals':        avail if '#' in avail else '',
@@ -812,6 +815,7 @@ def convert_items(items, image_map=None, collection=DEFAULT_COLLECTION):
             center=apply_single_stone_center(it,record)
             values,_=pricing_values(it,record,center)
             record.update(values)
+        normalize_grades(record,it,pricing_category_authoritative='pricing_stones' in it)
     df = pd.DataFrame(out)
     for c in COLUMNS:
         if c not in df.columns:

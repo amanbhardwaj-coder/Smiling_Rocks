@@ -71,6 +71,13 @@ class ClientStoneSourceTests(unittest.TestCase):
         self.assertEqual((f['Center Carat Weight'], f['Side Carat Weight']), ('2.06', '0.12'))
         self.assertIn('2.06 ct', f['Comments'])
 
+    def test_edited_lines_keep_known_center_beside_another_single(self):
+        i = item([stone('Round', 'White', 1, .037), stone('Marquise', 'White', 2, .24), stone('Cushion', 'Yellow', 1, 2.61)], 2.887)
+        row = {'Comments': 'Center Stone Details\n1 Pcs | 2.50 ct | Cushion Yellow', 'Center Carat Weight': '2.5', 'Shape': 'Cushion'}
+        self.assertIsNone(r.dominant_center(i))
+        f = self.fields(i, row)
+        self.assertEqual((f['Center Carat Weight'], f['Shape']), ('2.61', 'Cushion'))
+
     def test_blank_center_stays_blank(self):
         i = item([stone('Oval', 'White', 1, 2.06), stone('Round', 'White', 10, .12)], 2.18)
         f = self.fields(i, {'Comments': self.CENTER, 'Center Carat Weight': '', 'Shape': 'Round'})

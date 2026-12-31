@@ -460,7 +460,9 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             row['Side Stone Shape']='Mixed' if len(side_shapes)>1 else next(iter(side_shapes),'')
                             side_colors={s['color'] for s in sides}
                             if len(side_colors)>1:row['Side Color']='Mixed'
-                    if item.get('refresh_stones') and not stone_rule:
+                    # When the known center is still in the edited lines, the
+                    # client-stone step below keeps it; rebuild only otherwise.
+                    if item.get('refresh_stones') and not stone_rule and resolve.saved_center_lines(item,row) is None:
                         center=resolve.dominant_center(item)
                         weighed=[s for s in resolve.weight_stones(item) if s is not center]
                         shapes={s['shape'] for s in resolve.stones(item)}

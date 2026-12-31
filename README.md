@@ -152,3 +152,14 @@ Zero side carat weight is exported as blank. In confirmation-workbook conversion
 - The private Dec 30 rules preserve previous group decisions and pricing-center
   approvals. New client grouping corrections remain the responsibility of the
   uploaded master. No private profiles belong in Git.
+
+## Evidence-based resolution (2026-12-31)
+
+`source_resolution.py` settles recurring client-file problems only when the evidence gives one answer. Each use is a warning in `issues.csv`:
+
+- `source_stone_change_verified`: edited stone lines still equal the saved pieces, shapes and weights and add up to Total Dia. CTS.
+- `source_stone_details_refreshed`: stone details differ from the saved profile; rebuilt from the workbook because every line is recognized and adds up. Lines that do not add up remain the error `source_stone_data_changed`.
+- `center_taken_from_source`: a declared Shape/Center Carat Weight selector was blank or materially wrong in the saved profile, and the workbook has exactly one main single-piece stone.
+- `standard_option_range_used`: Ring Size/Length is declared but blank. Filled only when at least 99% of the saved inventory uses one identical range.
+- `group_membership_recovered`: a row's Variation Styles omits the row itself. Uses the other karat sheet, or the single sibling list naming it. No evidence remains a blocking error.
+- `variation_column_spelling_corrected`: clear misspellings such as `Shpae`.

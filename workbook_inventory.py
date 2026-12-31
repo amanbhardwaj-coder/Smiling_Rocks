@@ -14,6 +14,7 @@ import pandas as pd
 from saved_inventory_rules import load_rules
 from display_policy import title_carat, normalize_grades
 from metal_colors import parse_colors, parse_color, COLOR_NAMES
+import source_resolution as resolve
 
 DIMENSIONS = {
     'metal': ('Metal','Available Metals'),
@@ -103,6 +104,13 @@ def _apply_confirmed_style_name(row, source_style):
         for field in TAXONOMY_FIELDS:
             row[field]=','.join(_canonical_taxonomy(v.strip()) for v in row.get(field,'').split(','))
 
+def _dimension(value):
+    key=ALIASES.get(_key(value),_key(value))
+    if key in ('no','none','na'):return key
+    fixed=resolve.correct_dimension(key,list(DIMENSIONS)+list(ALIASES))
+    return ALIASES.get(fixed,fixed)
+
+
 def _group_name(value):
     k=_key(value)
     return {'essential':'Essentials','essentials':'Essentials','bridal':'Bridals','bridals':'Bridals',
@@ -146,7 +154,7 @@ def _canonical_instructions(raw, base, rules, profiles):
     raw['collection']=_group_name(raw.get('collection','')) or str(raw.get('collection','')).strip()
     raw['variation']=str(raw.get('variation','')).strip().title()
     raw['styles']=','.join(dict.fromkeys(v.strip().upper() for v in re.split('[,#;\n]+',str(raw.get('styles',''))) if v.strip()))
-    columns={ALIASES.get(_key(v),_key(v)) for v in re.split('[,#;\n]+',str(raw.get('columns',''))) if v.strip()}
+    columns={_dimension(v) for v in re.split('[,#;\n]+',str(raw.get('columns',''))) if v.strip()}
     raw['columns']=','.join([v for v in HIERARCHY if v in columns]+sorted(columns-set(HIERARCHY)))
     if raw.get('available_metals'):
         try:raw['available_metals']=','.join(sorted(parse_colors(raw['available_metals'])))
@@ -214,6 +222,10 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         if recovered:
             raw=dict(raw,**recovered)
             issue('warning','missing_metadata_recovered',i['base'],'Filled blanks from unambiguous existing mapping: '+str(recovered),sheet=i.get('sheet'),source_row=i.get('source_row'))
+        for label in re.split('[,#;\n]+',str(raw.get('columns',''))):
+            plain=ALIASES.get(_key(label),_key(label))
+            if plain and plain!=_dimension(label):
+                issue('warning','variation_column_spelling_corrected',i['base'],'Read '+repr(label.strip())+' as '+_dimension(label)+'.',sheet=i.get('sheet'),source_row=i.get('source_row'))
         i['instructions']=_canonical_instructions(raw,i['base'],rules,base_profiles)
         indexed[i['base'],i['purity']].append(i)
     selected={}
@@ -226,7 +238,15 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
         selected[key]=preferred[0]
         reviewed_stones=rules.get('approved_stone_fingerprints',{}).get(key[0],[])
         if reviewed_stones and stone_fingerprint(preferred[0]) not in reviewed_stones:
-            issue('error','source_stone_data_changed',key[0]+'-'+key[1],'Source stone composition/weight changed; review the saved stone assignment before reuse.',sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
+            where=dict(sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
+            saved=[p for p in profiles_by_base.get(key[0],[]) if '-'+key[1] in p.get('Stock Number','')] or profiles_by_base.get(key[0],[])
+            if not resolve.source_is_complete(preferred[0]):
+                issue('error','source_stone_data_changed',key[0]+'-'+key[1],'Source stones changed and do not add up to Total Dia. CTS (or contain an unknown code); correct the stone lines.',**where)
+            elif saved and all(resolve.saved_details_match(preferred[0],p) for p in saved):
+                issue('warning','source_stone_change_verified',key[0]+'-'+key[1],'Stone lines were edited, but pieces, shapes and weights equal the saved details and add up to Total Dia. CTS.',**where)
+            else:
+                preferred[0]['refresh_stones']=True
+                issue('warning','source_stone_details_refreshed',key[0]+'-'+key[1],'Stone details rebuilt from the workbook; all lines are recognized and add up to Total Dia. CTS.',**where)
         approved=stone_fingerprint(preferred[0]) in rules.get('approved_stone_fingerprints',{}).get(key[0],[])
         approved=approved and profile_is_unique.get(key[0],False)
         # Also resolve old cached parses; the normal workbook parser already
@@ -245,6 +265,11 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
             issue('warning' if approved else 'error','approved_stone_profile' if approved else 'unrecognized_source_stone',key[0]+'-'+key[1],
                   ('Unchanged source uses the approved saved stone profile: ' if approved else 'Confirm stone mapping: ')+str(stone.get('description','')),
                   sheet=preferred[0].get('sheet'),source_row=preferred[0].get('source_row'))
+    for (base,purity),instructions,evidence in list(resolve.recover_membership(selected)):
+        item=selected[base,purity];previous=item['instructions'].get('styles','')
+        item['instructions']=dict(item['instructions'],styles=instructions['styles'],columns=instructions['columns'])
+        issue('warning','group_membership_recovered',base,'Variation Styles did not include this style ('+previous+'). Used '+evidence+': '+instructions['styles'],sheet=item.get('sheet'),source_row=item.get('source_row'))
+    standard_policies=resolve.standard_option_policies(profiles)
     by_base=defaultdict(list)
     for (base,purity),item in selected.items():by_base[base].append(item)
     groups=defaultdict(list);declared={};member_orders={};colors_by_purity={};defaults_by_base={};defaults_by_purity={}
@@ -435,6 +460,18 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             row['Side Stone Shape']='Mixed' if len(side_shapes)>1 else next(iter(side_shapes),'')
                             side_colors={s['color'] for s in sides}
                             if len(side_colors)>1:row['Side Color']='Mixed'
+                    if item.get('refresh_stones') and not stone_rule:
+                        center=resolve.dominant_center(item)
+                        weighed=[s for s in resolve.weight_stones(item) if s is not center]
+                        shapes={s['shape'] for s in resolve.stones(item)}
+                        if center:row['Shape']=center['shape']
+                        elif row.get('Shape') not in shapes:row['Shape']=fallback.get('Shape','')
+                        row['Center Carat Weight']=core._fmt(center['carat']) if center else ''
+                        row['Side Carat Weight']=core._fmt(sum(s['carat'] for s in weighed))
+                        row['Side Total Stones']=core._fmt(sum(s['pcs'] for s in weighed))
+                        side_shapes={s['shape'] for s in weighed}
+                        row['Side Stone Shape']='Mixed' if len(side_shapes)>1 else next(iter(side_shapes),'')
+                        row['Comments']=core._build_comment([center] if center else [],[s for s in resolve.stones(item) if s is not center])
                     current_group=COLLECTION_GROUPS.get(row.get('Config Field 13',''),'')
                     known_label=_key(style) in {_key(s) for s in rules.get('source_labels',{}).get(base,[])}
                     matching_style=_key(style)==_key(row.get('Jewelry Style'))
@@ -464,6 +501,12 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                         if dimension in ('ringsize','length') and dimension in columns:
                             available=DIMENSIONS[dimension][1]
                             if not row.get(available):row[available]=policy
+                    for dimension, policy in standard_policies.items():
+                        available=DIMENSIONS[dimension][1];current=str(row.get(available) or '').strip()
+                        invalid=dimension=='ringsize' and any((n:=_number(v)) is None or n*4!=(n*4).to_integral_value() for v in current.split('#') if v.strip())
+                        if (dimension in columns and not current) or invalid:
+                            row[available]=policy
+                            issue('warning','standard_option_range_used',sku,('Invalid' if invalid else 'Blank')+' '+dimension+' range filled with the single range used across the live inventory.')
                     approved_shape=rules.get('approved_source_shapes',{}).get(base)
                     if approved_shape and 'shape' in columns:
                         stones=item.get('centers',[])+item.get('sides',[])
@@ -496,6 +539,30 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                             row['Comments']=core._build_comment([center],sides)
                             reviewed_center=True
                             pricing_center=center
+                    # The workbook's own single main stone replaces a missing or
+                    # materially different saved center for declared selectors.
+                    source_center=resolve.dominant_center(item)
+                    if (source_center and not reviewed_center and not approved_shape
+                        and not rules.get('approved_pricing_center_matches',{}).get(base)
+                        and (not candidates or {'shape','centercaratweight'} & set(columns))):
+                        saved_center=_number(row.get('Center Carat Weight',''))
+                        wrong_shape='shape' in columns and row.get('Shape')!=source_center['shape']
+                        missing='centercaratweight' in columns and not saved_center
+                        wrong_weight='centercaratweight' in columns and saved_center and abs(saved_center-_number(source_center['carat']))>Decimal('0.1')
+                        if not candidates or wrong_shape or missing or wrong_weight:
+                            others=[s for s in resolve.stones(item) if s is not source_center]
+                            weighed=[s for s in others if s['color'] not in resolve.NON_DIAMOND]
+                            if candidates:
+                                issue('warning','center_taken_from_source',sku,'Saved center '+str(row.get('Shape'))+' '+str(row.get('Center Carat Weight') or 'blank')+' replaced by the workbook center '+source_center['shape']+' '+core._fmt(source_center['carat'])+'.',sheet=item.get('sheet'),source_row=item.get('source_row'))
+                            row['Shape']=source_center['shape']
+                            row['Center Carat Weight']=core._fmt(source_center['carat'])
+                            row['Side Carat Weight']=core._fmt(sum(s['carat'] for s in weighed))
+                            row['Side Total Stones']=core._fmt(sum(s['pcs'] for s in weighed))
+                            shapes={s['shape'] for s in weighed}
+                            row['Side Stone Shape']='Mixed' if len(shapes)>1 else next(iter(shapes),'')
+                            row['Comments']=core._build_comment([source_center],others)
+                            reviewed_center=True
+                            pricing_center=source_center
                     if not rules.get('approved_pricing_center_matches',{}).get(base):
                         from pricing_fields import apply_single_stone_center
                         single_center=apply_single_stone_center(item,row)

@@ -569,6 +569,16 @@ def build_from_items(items, image_map=None, diagnostics=None, rules=None):
                         if single_center is not None:
                             reviewed_center=True
                             pricing_center=single_center
+                    # The client file is the source for every stone detail. Saved
+                    # records only say which client stone is the center.
+                    if candidates and not reviewed_center and not stone_rule and resolve.source_is_complete(item):
+                        center_lines=resolve.saved_center_lines(item,row)
+                        if center_lines is None:
+                            issue('warning','saved_center_not_in_client_lines',sku,'Saved center '+str(row.get('Shape'))+' '+str(row.get('Center Carat Weight'))+' is not identifiable in the client stone lines; saved details kept.',sheet=item.get('sheet'),source_row=item.get('source_row'))
+                        else:
+                            row.update(resolve.client_stone_fields(item,row,center_lines))
+                            if _number(row.get('Center Carat Weight','')) and len(center_lines)==1 and any(center_lines[0] is s.get('record') for s in item.get('pricing_stones',[])):
+                                pricing_center=center_lines[0]
                     if not exact_profile:
                         if not candidates and not item.get('centers') and not reviewed_center:issue('warning','new_style_center_assignment_review',sku,'No explicit CS marker; parsed stones are side stones. Confirm center/side assignment.')
                         if 'caratweight' in columns and not row.get('Config field 11'):row['Config field 11']=row.get('Weight','')

@@ -51,5 +51,34 @@ class SourceResolutionTests(unittest.TestCase):
         self.assertEqual(found, {('A', '14K'): 'A,B', ('C', '14K'): 'D,C'})
 
 
+class ClientStoneSourceTests(unittest.TestCase):
+    CENTER = 'Center Stone Details\n1 Pcs | 2.00 ct | Oval White (E-F/VS)\n\nSide Stone Details\n10 Pcs | 0.10 ct | Round White (E-F/VS)'
+
+    def fields(self, i, row):
+        center = r.saved_center_lines(i, row)
+        return None if center is None else r.client_stone_fields(i, row, center)
+
+    def test_client_weights_replace_saved_ones(self):
+        i = item([stone('Oval', 'White', 1, 2.06), stone('Round', 'White', 10, .12)], 2.18)
+        f = self.fields(i, {'Comments': self.CENTER, 'Center Carat Weight': '2', 'Shape': 'Oval'})
+        self.assertEqual((f['Center Carat Weight'], f['Side Carat Weight']), ('2.06', '0.12'))
+        self.assertIn('2.06 ct', f['Comments'])
+
+    def test_blank_center_stays_blank(self):
+        i = item([stone('Oval', 'White', 1, 2.06), stone('Round', 'White', 10, .12)], 2.18)
+        f = self.fields(i, {'Comments': self.CENTER, 'Center Carat Weight': '', 'Shape': 'Round'})
+        self.assertNotIn('Center Carat Weight', f)
+        self.assertEqual((f['Side Carat Weight'], f['Shape']), ('2.18', 'Oval'))
+
+    def test_pave_size_option_never_becomes_center(self):
+        i = item([stone('Round', 'White', 112, .887)], .887)
+        f = self.fields(i, {'Comments': '112 Pcs | 0.90 ct | Round White', 'Center Carat Weight': '0.9', 'Shape': 'Round'})
+        self.assertEqual(set(f), {'Comments'})
+
+    def test_center_absent_from_client_lines_is_reported(self):
+        i = item([stone('Round', 'White', 20, .4)], .4)
+        self.assertIsNone(r.saved_center_lines(i, {'Comments': self.CENTER, 'Center Carat Weight': '2', 'Shape': 'Oval'}))
+
+
 if __name__ == '__main__':
     unittest.main()

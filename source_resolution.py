@@ -127,3 +127,92 @@ def recover_membership(selected):
             source = next(iter(lists[base].values()))
             yield (base, purity), source['instructions'], 'the group list on ' + source['base']
         # No evidence: stays a blocking client error.
+
+
+def saved_center_lines(item, row):
+    """Source lines forming the center that the saved record already designates.
+
+    Returns a list of lines, [] when the record names no center stone, or None
+    when a named center cannot be tied to exact client lines (caller keeps the
+    saved details and reports). The workbook has no center marker, so this
+    never promotes pave totals or accents to a center.
+    """
+    from itertools import combinations
+    if item.get('centers'):
+        return list(item['centers'])
+    text = str(row.get('Comments') or '')
+    head, marker, rest = text.partition('Center Stone Details')
+    named = {}
+    if marker:
+        for line in re.split('Side Stone Details|Additional Stone Details', rest)[0].splitlines():
+            m = _LINE.match(line)
+            if m:
+                pcs, carat = named.get(m[3].casefold(), (Decimal(0), Decimal(0)))
+                named[m[3].casefold()] = (pcs + _dec(m[1]), carat + _dec(m[2]))
+    saved = _dec(row.get('Center Carat Weight') or '')
+    if not named:
+        # A headerless record keeps its weight only as a size selector, except
+        # when it plainly equals the one main single stone.
+        main = dominant_center(item)
+        close = main and saved and abs(_dec(main['carat']) - saved) <= Decimal('0.15')
+        return [main] if close and main['shape'] == row.get('Shape') else []
+    lines, chosen = weight_stones(item), []
+    for label, (pcs, carat) in named.items():
+        same = [s for s in lines if f"{s['shape']} {s['color']}".casefold() == label]
+        if len(same) > 12:
+            return None
+        limit = max(Decimal('0.15'), carat * Decimal('0.15'))
+        options = sorted((abs(sum(_dec(s['carat']) for s in group) - carat), n, group)
+                         for n, group in enumerate(g for size in range(1, len(same) + 1) for g in combinations(same, size))
+                         if sum(_dec(s['pcs']) for s in group) == pcs)
+        options = [o for o in options if o[0] <= limit]
+        if not options or (len(options) > 1 and options[1][0] - options[0][0] < Decimal('0.005')):
+            return None
+        chosen.extend(options[0][2])
+    if saved:
+        # The saved weight must describe these stones, combined or per stone.
+        total = sum(_dec(s['carat']) for s in chosen)
+        each = total / sum(_dec(s['pcs']) for s in chosen)
+        if min(abs(total - saved), abs(each - saved)) > max(Decimal('0.15'), saved * Decimal('0.15')):
+            only = dominant_center(item)
+            if not (only and len(chosen) == 1 and chosen[0] is only):
+                return None
+    return chosen
+
+
+def client_stone_fields(item, row, center):
+    """Stone fields rebuilt from client lines, retaining the center/side choice."""
+    import app as core
+    lines = stones(item)
+    detail = center
+    if not _dec(row.get('Center Carat Weight') or ''):
+        # A blank center weight means the record prices every stone as side
+        # stone. Keep that pricing choice; update only the listed facts.
+        center = []
+    sides = [s for s in lines if not any(s is c for c in center)]
+    weighed = [s for s in sides if s['color'] not in NON_DIAMOND]
+    fields = {
+        'Side Carat Weight': core._fmt(sum(s['carat'] for s in weighed)),
+        'Side Total Stones': core._fmt(sum(s['pcs'] for s in weighed)),
+        'Comments': core._build_comment(detail, [s for s in lines if not any(s is c for c in detail)]),
+    }
+    if not center and _dec(row.get('Center Carat Weight') or ''):
+        # Here the saved center weight is only the piece's size option; adding
+        # a side weight too would count the same stones twice.
+        return {'Comments': fields['Comments']}
+    shapes = {s['shape'] for s in weighed}
+    fields['Side Stone Shape'] = 'Mixed' if len(shapes) > 1 else next(iter(shapes), '')
+    if center:
+        total = sum(_dec(s['carat']) for s in center)
+        pieces = sum(_dec(s['pcs']) for s in center)
+        saved = _dec(row.get('Center Carat Weight') or '') or total
+        # Pairs keep their established display: combined or per-stone weight.
+        each = pieces > 1 and abs(total / pieces - saved) < abs(total - saved)
+        fields['Center Carat Weight'] = core._fmt(total / pieces if each else total)
+        if len({s['shape'] for s in center}) == 1:
+            fields['Shape'] = center[0]['shape']
+    elif detail and len({s['shape'] for s in detail}) == 1:
+        fields['Shape'] = detail[0]['shape']
+    elif row.get('Shape') not in {s['shape'] for s in lines} and row.get('Shape') != 'Mixed':
+        fields['Shape'] = max(weighed or lines, key=lambda s: s['carat'])['shape']
+    return fields

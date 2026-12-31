@@ -163,3 +163,7 @@ Zero side carat weight is exported as blank. In confirmation-workbook conversion
 - `standard_option_range_used`: Ring Size/Length is declared but blank. Filled only when at least 99% of the saved inventory uses one identical range.
 - `group_membership_recovered`: a row's Variation Styles omits the row itself. Uses the other karat sheet, or the single sibling list naming it. No evidence remains a blocking error.
 - `variation_column_spelling_corrected`: clear misspellings such as `Shpae`.
+
+### Client file is the source for stone details
+
+Stone Info, shapes, pieces, center and side weights are rebuilt from the workbook whenever its stone lines are all recognized and add up to Total Dia. CTS. Saved records only decide which client stone is the center, because the workbook has no center marker. A blank saved center weight stays blank, so its stones remain priced as side stones. `saved_center_not_in_client_lines` lists styles whose saved center is not in the client's lines; those keep their saved details until confirmed.

@@ -55,6 +55,12 @@ def dominant_center(item):
     center = singles[0]
     if any(s is not center and _dec(s['carat']) / _dec(s['pcs']) >= _dec(center['carat']) for s in lines):
         return None
+    # Graduated pieces taper through several sizes of one shape. Their largest
+    # stone is only the end of that run, so it is not a separate center.
+    others = [s for s in lines if s is not center]
+    if (len(others) >= 4 and {s['shape'] for s in lines} == {center['shape']}
+            and _dec(center['carat']) < 2 * max(_dec(s['carat']) / _dec(s['pcs']) for s in others)):
+        return None
     # A tiny accent stone in an otherwise plain pave piece is not a center.
     if _dec(center['carat']) < Decimal('0.25') and len(lines) > 1:
         return None

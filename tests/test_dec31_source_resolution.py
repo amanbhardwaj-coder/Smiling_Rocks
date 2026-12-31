@@ -20,6 +20,13 @@ class SourceResolutionTests(unittest.TestCase):
         self.assertIsNone(r.dominant_center(item([stone('Oval', 'White', 1, 2.0)], 3.0)))
         self.assertIsNone(r.dominant_center(item([stone('Round', 'White', 1, .5), stone('Pear', 'White', 2, 2.0)], 2.5)))
 
+    def test_graduated_piece_has_no_center(self):
+        sizes = [(2, .29), (2, .16), (2, .388), (2, .226), (2, .108)]
+        i = item([stone('Round', 'White', *s) for s in sizes] + [stone('Round', 'White', 1, .305)], 1.477)
+        self.assertIsNone(r.dominant_center(i))
+        halo = item([stone('Round', 'White', *s) for s in [(8, .036), (12, .047), (40, .098), (84, .144)]] + [stone('Round', 'White', 1, 1.0)], 1.325)
+        self.assertEqual(r.dominant_center(halo)['carat'], 1.0)
+
     def test_pearls_are_not_part_of_total(self):
         i = item([stone('Round', 'White', 10, 1.12), stone('Round', 'Pearl', 51, 207.68)], 1.12)
         self.assertTrue(r.source_is_complete(i))
